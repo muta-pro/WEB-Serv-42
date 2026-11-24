@@ -46,9 +46,13 @@ static void checked(int result, const char *operation)
 	}
 }
 
+/*
+The function’s job is to turn address and port given by the main into a listening socket owned by a C++ object. Once it returns, ServerManager can register that socket with epoll.
+*/
+
 Socket Socket::createListener(const Listen &address)
 {
-	const std::string port = std::to_string(address.port);
+	const std::strisng port = std::to_string(address.port);
 	const std::string endpoint = address.host + ":" + port;
 
 	addrinfo hints{};
