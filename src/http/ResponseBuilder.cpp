@@ -10,6 +10,8 @@
 #include <algorithm>
 #include <vector>
 #include <cctype>
+#include "config/ServerConfig.hpp"
+static const off_t LIMIT = (64*1024*1024);
 
 static HttpResponse handleCGI(const HttpRequest &req, const RouteResult &route)
 {
@@ -91,7 +93,6 @@ static HttpResponse handleStaticFile(const HttpRequest &req, const RouteResult &
 		return (buildErrorResponse(403, route));
 	if (access(route.filesystemPath.c_str(), R_OK) != 0)
 		return (buildErrorResponse(403, route));
-	static const off_t LIMIT = (64*1024*1024);
 	if (info.st_size > LIMIT)
 		return buildErrorResponse(500, route);
 	std::string body;
@@ -225,6 +226,8 @@ HttpResponse buildResponse(const HttpRequest &req, const RouteResult &route)
 {
 	try
 	{
+		if (route.loc && route.loc->internalOnly)
+			return buildErrorResponse(404, route);
 		switch (route.action)
 		{
 			case RouteAction::CGI:
@@ -251,18 +254,114 @@ HttpResponse buildResponse(const HttpRequest &req, const RouteResult &route)
 	return HttpResponse::makeError(500);
 }
 
-/* TODO step 7: errorPageUri, match the location, resolvePath, read the file */
-HttpResponse buildErrorResponse(int statusCode, const RouteResult &route)
+/* ---------------------------------------------- STEP 7 skeleton, part 2
+the helpers of buildErrorResponse, in the order they must appear (a static
+function has to sit above the function that calls it).
+
+each one is wrapped in #if 0 ... #endif: the preprocessor drops everything
+between the two lines, so the build stays green while the body is only
+comments. delete the two lines when you write that function.
+
+one hop: nothing below buildErrorResponse calls it again, nor
+handleStaticFile, nor buildResponse.
+
+	buildErrorResponse
+	  errorPageOrBuiltIn
+	    matchLocation
+	    resolvePath
+	    loadPage -> readFile
+	    make, makeError, mimeType
+	  allowList
+	    methodName
+*/
+
+/* "/errors/404.html" -> location /errors/; nullptr when no location claims the URI */
+static const LocationConfig *matchLocation(const ServerConfig &server, const std::string &uri)
 {
-	(void)route;
-	return(HttpResponse::makeError(statusCode));
+	const LocationConfig *bestMatch = nullptr;
+	for (size_t i = 0; i < server.locations.size(); i++)
+	{
+		if (uri.compare(0, server.locations[i].path.size(), server.locations[i].path) == 0)
+		{
+			if (!bestMatch)
+				bestMatch = &server.locations[i];
+			else
+			{
+				if (bestMatch->path.size() < server.locations[i].path.size())
+					bestMatch = &server.locations[i];
+			}
+		}
+	}
+	return bestMatch;
 }
 
-// //added for later response builder
-// HttpResponse buildErrorResponse(int code, const RouteResult &route) {
-//   std::string customBody;
+/* the file at path into body; false unless it's a readable regular file within the limit */
+static bool loadPage(const std::string &path, std::string &body)
+{
+	struct stat info;
+	if (stat(path.c_str(), &info) != 0)
+		return false;
+	if (!S_ISREG(info.st_mode))
+		return false;
+	if (access(path.c_str(), R_OK) != 0)
+		return false;
+	if (info.st_size > LIMIT)
+		return false;
+	return readFile(path, body);
+}
 
-//   if (loadConfiguredErrorPage(route, code, customBody))
-//     return HttpResponse::make(code, customBody);
-//   return HttpResponse::makeError(code);
-// }
+#if 0
+/* HttpMethod::Post -> "POST" */
+static std::string methodName(HttpMethod method)
+{
+	// 1. switch on method
+	// 2.   a case for Get, Post, Head, Delete, each returning its name
+	// 3.   a case for Unknown too (-Wswitch wants every enumerator), returning ""
+	// 4. after the switch, return "" (-Wreturn-type, like buildResponse's last line)
+}
+#endif
+
+#if 0
+/* {Get, Head} -> "GET, HEAD" */
+static std::string allowList(const LocationConfig &loc)
+{
+	// 1. an empty string for the result
+	// 2. loop over loc.allowedMethods (already in the order GET, POST, HEAD, DELETE)
+	// 3.   if the result isn't empty, add ", " first
+	// 4.   then add methodName of this one
+	// 5. return the result
+}
+#endif
+
+/* the server's page for code, or the built-in one. no Allow, no Connection yet */
+static HttpResponse errorPageOrBuiltIn(int code, const RouteResult &route)
+{
+	if (!route.server)
+		return HttpResponse::makeError(code);
+	std::string	uri = route.server->errorPageUri(code);
+	if (uri.empty())
+		return HttpResponse::makeError(code);
+	const LocationConfig *errorLocation = matchLocation(*route.server, uri);
+	if(!errorLocation)
+		return HttpResponse::makeError(code);
+	std::string filePath = resolvePath(*errorLocation, uri);
+	std::string page;
+	if(!loadPage(filePath, page))
+		return HttpResponse::makeError(code);
+	HttpResponse response = HttpResponse::make(code, page);
+	response.setHeader("Content-Type", mimeType(filePath));
+	return response;
+}
+
+/* ---------------------------------------------- STEP 7 skeleton, part 3
+the error answer: the server's page (or the built-in one), then the headers
+every error needs. */
+HttpResponse buildErrorResponse(int statusCode, const RouteResult &route)
+{
+	HttpResponse response = errorPageOrBuiltIn(statusCode, route);
+	// 1. the response from errorPageOrBuiltIn, kept in a local variable
+	// 2. a 405 with route.loc set -> Allow = allowList(*route.loc)
+	// 3. 400, 408 or 413 -> Connection = close
+	// 4. return it. this is the only return, so steps 2 and 3 run on every path
+	return response;
+}
