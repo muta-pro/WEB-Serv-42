@@ -310,28 +310,37 @@ static bool loadPage(const std::string &path, std::string &body)
 	return readFile(path, body);
 }
 
-#if 0
 /* HttpMethod::Post -> "POST" */
 static std::string methodName(HttpMethod method)
 {
-	// 1. switch on method
-	// 2.   a case for Get, Post, Head, Delete, each returning its name
-	// 3.   a case for Unknown too (-Wswitch wants every enumerator), returning ""
-	// 4. after the switch, return "" (-Wreturn-type, like buildResponse's last line)
+	switch (method)
+	{
+		case HttpMethod::Delete:
+			return ("DELETE");
+		case HttpMethod::Head:
+			return ("HEAD");
+		case HttpMethod::Post:
+			return ("POST");
+		case HttpMethod::Get:
+			return ("GET");
+		case HttpMethod::Unknown:
+			return ("");
+	}
+	return ("");
 }
-#endif
 
-#if 0
 /* {Get, Head} -> "GET, HEAD" */
 static std::string allowList(const LocationConfig &loc)
 {
-	// 1. an empty string for the result
-	// 2. loop over loc.allowedMethods (already in the order GET, POST, HEAD, DELETE)
-	// 3.   if the result isn't empty, add ", " first
-	// 4.   then add methodName of this one
-	// 5. return the result
+	std::string allowList;
+	for (HttpMethod method : loc.allowedMethods)
+	{
+		if (!allowList.empty())
+			allowList += ", ";
+		allowList += methodName(method);
+	}
+	return allowList;
 }
-#endif
 
 /* the server's page for code, or the built-in one. no Allow, no Connection yet */
 static HttpResponse errorPageOrBuiltIn(int code, const RouteResult &route)
@@ -359,9 +368,9 @@ every error needs. */
 HttpResponse buildErrorResponse(int statusCode, const RouteResult &route)
 {
 	HttpResponse response = errorPageOrBuiltIn(statusCode, route);
-	// 1. the response from errorPageOrBuiltIn, kept in a local variable
-	// 2. a 405 with route.loc set -> Allow = allowList(*route.loc)
-	// 3. 400, 408 or 413 -> Connection = close
-	// 4. return it. this is the only return, so steps 2 and 3 run on every path
+	if (statusCode == 405 && route.loc)
+		response.setHeader("Allow", allowList(*route.loc));
+	if (statusCode == 400 || statusCode == 408 || statusCode == 413)
+		response.setHeader("Connection", "close");
 	return response;
 }
