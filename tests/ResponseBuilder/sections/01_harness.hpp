@@ -486,6 +486,11 @@ inline void	testHarness(Tester &t)
 		Scene("GET /index.html").route(RouteAction::StaticFile, "/").www(),
 		{"disk www/html/index.html = file, 17 bytes", "disk www/errors/404.html = file, 18 bytes",
 		 "disk www/files = folder", "disk www/uploads = folder", "disk www/cgi-bin = folder"});
+	responds(t, "content: a file's bytes, written out; what isn't a file says what it is",
+		Scene("GET /index.html").route(RouteAction::StaticFile, "/").www()
+			.file("www/uploads/cat.png", std::string("p\0g\r\n", 5)),
+		{"content www/uploads/cat.png = p\\x00g\\r\\n", "content www/html/index.html = <h1>webserv</h1>\\n",
+		 "content www/uploads = (folder)", "content www/uploads/dog.png = (missing)"});
 
 	/* ------------------------------------------------ the step 1 check */
 

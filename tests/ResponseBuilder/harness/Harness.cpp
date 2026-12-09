@@ -727,5 +727,22 @@ std::string	responseFact(const std::string &key, const HttpResponse &response, c
 	}
 	if (startsWith(key, "disk "))
 		return (box ? box->kind(key.substr(5)) : "(no sandbox)");
+	if (startsWith(key, "content "))
+	{
+		std::string	path = key.substr(8);
+		if (!box)
+			return ("(no sandbox)");
+		std::string	kind = box->kind(path);
+		if (!startsWith(kind, "file,"))
+			return ("(" + kind + ")");
+		try
+		{
+			return (oneLine(box->read(path)));
+		}
+		catch (const std::exception &)
+		{
+			return ("(can't be read)");
+		}
+	}
 	return ("(no such fact: the keys are listed above responds() in harness/Harness.hpp)");
 }

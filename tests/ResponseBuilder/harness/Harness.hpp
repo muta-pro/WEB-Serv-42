@@ -313,6 +313,8 @@ wrong line shows in red. no facts: it passes when buildResponse returns.
 	wire body size          0                  the bytes after the empty line
 	disk <path>             file, 3 bytes      the sandbox after the request:
 	                                           file, N bytes | folder | fifo | missing
+	content <path>          png\r\n            that file's bytes, written out as body's are;
+	                                           (missing) | (folder) | (fifo) if it isn't a file
 */
 void		responds(Tester &t, const std::string &name, const Scene &scene,
 				const std::vector<std::string> &facts);

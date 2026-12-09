@@ -153,9 +153,9 @@ Rows updated 2026-11-17 for steps 2–6:
 | `reasonFor(code)` | done | 24 codes. Step 4 added 303, 304, 307 and 308 and renamed 413 Content Too Large |
 | `setHeader(name, value)` | done | throws `std::invalid_argument` on an empty name, a name with whitespace, `:`, CR or LF, or a value with CR or LF. Blocks header injection, and it is a throw B must catch |
 | `toBytes(response, headRequest)` | done, tested | status line, CRLF headers, one `Content-Length` computed from the body (a supplied one is removed), no body and no length for 1xx, 204 and 304, HEAD keeps the length and drops the bytes. Pinned by `tests/contracts.cpp` lines 67–78 |
-| `buildResponse`, `buildErrorResponse` | partly | the switch and catch from step 2. StaticFile, Directory and Redirect are done (steps 3, 5, 6); CGI, DeleteResource and Upload still throw. `buildErrorResponse` is only its `makeError` fallback until step 7 |
+| `buildResponse`, `buildErrorResponse` | partly | the switch and catch from step 2. StaticFile, Directory and Redirect are done (steps 3, 5, 6), and `buildErrorResponse` with the server's pages, `internal`, `Allow` and `Connection: close` (step 7); CGI, DeleteResource and Upload still throw |
 | `Date`, `Server` headers | done | added by `toBytes` (step 4) |
-| error pages, uploads, DELETE, CGI output | missing | steps 7–9, §6 |
+| uploads, DELETE, CGI output | missing | steps 8–9, §6 |
 
 Flagged, not fixed:
 - **Doc vs header.** The architecture doc calls three `RouteResult` members
@@ -355,18 +355,42 @@ drills are in the Field Guide and in the Lab's Build path tab.
   open". Decoys at `www/html/errors/404.html` and `www/files/404.html`
   catch a lookup that uses `route.loc` or the first match. The 408 test
   calls `buildErrorResponse` directly, as A would, outside the `try`.
-  **Done 2026-12-03** (`43a5979`; the live checks wait for A's server):
-  43/43, 229/229 overall.
-- [ ] **8. DELETE, then Upload.** DELETE: 204, 404, and 403 for folders,
+  **Done 2026-12-03** (`43a5979`, 43/43; the live `curl -i` checks wait
+  for A's server).
+- [ ] **8. DELETE, then Upload. ← current step.** DELETE: 204, 404, and 403 for folders,
   never recursive. Upload: the boundary from `Content-Type`, split the
   parts, keep only the last path part of the file name (refuse "", "." and
   ".."), 201 with `Location`, 409 or overwrite on a clash. Done when
   `curl -i -F "file=@cat.png" localhost:8080/upload/` gives 201 with a
   `Location`, and DELETE on it gives 204, then 404.
-  **In progress, on the school machine (2026-12-05):** `handleDeleteResource`
-  is written and `handleUpload` started (two of its five helpers, one of
-  them lowercases a string), not pushed yet. Its tests and skeleton are not
-  on this machine either. Push from there, then pull here.
+  **Decided 2026-12-03** (Ravi approved Claude's recommendations): D1
+  `std::remove` (`unlink` isn't allowed), after the `S_ISREG` check,
+  because `remove()` on an empty folder is `rmdir()`; D2 DELETE needs W and X
+  on the parent folder, not the file: 403 without them, found by
+  `access(parent, W_OK | X_OK)` before or by errno `EACCES`/`EPERM` after
+  `std::remove` (Ravi's choice; the tests can't tell them apart), any other
+  failure 500;
+  D3 uploads go to `loc->uploadStore`, never to `route.filesystemPath`
+  (its meaning for an Upload stays open with Paola), and an empty
+  `uploadStore` gives 403; D4 a name that is taken gives 409, never
+  overwritten: `open` with `O_CREAT | O_EXCL` and errno `EEXIST` (one call,
+  no race); any other `open` failure, or a `write` failure, gives 500 with
+  the half-written file removed. errno is banned only after `read` and
+  `write` (subject, checked 2026-12-03), so it may be read after `stat`,
+  `open` and `remove`; D5 not `multipart/form-data`
+  (any case) gives 415 (a new phrase, "Unsupported Media Type"), and
+  multipart but broken gives 400; D6 one file per request, the first part
+  with a `filename`; D7 201 with `Location: loc->path +
+  percentEncode(name)` (right while `upload_store` is the location's root)
+  and a short `text/html` page. File names keep their last path part
+  (after `/` or `\`) and refuse "", ".", ".." and control bytes (400).
+  **Tests:** section 8 `upload` (`make upload`), written by Claude on
+  2026-12-03: 63 tests. On the first run, 48 failed for the right reason
+  (the handlers throw: 500). 15 passed: the eight 404/403 DELETE tests,
+  on the checks Ravi had already written; two 500 guards (a missing and a
+  read-only `upload_store`); and five "no fd left open". The CRLF trap,
+  binary bytes, `--XyZ` inside a line and curl's own captured body are
+  checked byte for byte with the new `content <path>` fact.
 - [x] **9. CGI output.** The entry point agreed with Ivan. TimedOut: 504;
   Failed or no output: 502. Headers end at `\r\n\r\n` or `\n\n`; at least one
   of Content-Type, Location or Status; `Status` sets the code; an absolute
@@ -498,7 +522,11 @@ make facts FILE=conf/default.conf      # the location blocks and roots a scene c
 make test ARGS="-f t3 -x"              # ./tester options; ./tester --help lists them
 ```
 
-- **Sections so far:** 7 `errors` (43 tests, 2026-11-25: the server's page
+- **Sections so far:** 8 `upload` (63 tests, 2026-12-03: DELETE's 204,
+  404 and 403, with an empty folder, a FIFO and whose permission counts;
+  cards t9–t13; the multipart bytes, the boundary, the file name, which
+  part, 415 and 400, `upload_store`, 201 with an encoded `Location`, the
+  done check, no fd left open). 7 `errors` (43 tests, 2026-11-25: the server's page
   and its code, the URI's own location, one hop to the built-in page,
   `internal`, `Allow` on 405, `Connection: close` on 400, 408 and 413, HEAD,
   no fd left open; 24 failing until step 7 is written). 6 `redirect` (13
@@ -520,7 +548,8 @@ make test ARGS="-f t3 -x"              # ./tester options; ./tester --help lists
   The facts a test can name are listed above `responds()` in
   `harness/Harness.hpp`: `status`, `reason`, `headers`, `header X`, `body`,
   `body size`, `body same as P`, `wire`, `wire header X`, `wire body size`,
-  `disk P`. For anything a scene can't say (two requests in a row, a helper
+  `disk P`, `content P` (a file's bytes, written out; added 2026-12-03 for
+  step 8, with a test in section 1). For anything a scene can't say (two requests in a row, a helper
   on its own), use the four pieces in a `t.test`; `01_harness.hpp` has
   examples.
 - **How it reaches the internals:** `main.cpp` includes
@@ -638,17 +667,24 @@ make test ARGS="-f t3 -x"              # ./tester options; ./tester --help lists
 
 ## 10. Next up (2026-12-09)
 
-Done: steps 1–7 pass (§6) and are pushed (`43a5979` is step 7). Step 9
-passes too (272/272). The pipeline page still shows step 6 (§9, version
-4). Step 8 is half done on the school machine, unpushed.
+Done: steps 1–7 and 9 pass (§6) and are pushed (`43a5979` is step 7,
+`081def9` step 9, 272/272 at the time). The pipeline page still shows
+step 6 (§9, version 4). Step 8 is under way: `handleDeleteResource`, the
+415 phrase and `lowercase` are written and `boundaryOf` is started; the
+other six helpers and `handleUpload`'s body are still skeletons.
 
-1. Commit and push step 9. Tell Ivan the entry point (D1):
-   `buildCgiResponse(cgi, route)`, called once the script stops.
-2. At school: push step 8 as it is, then pull here. Expect at most a small
-   conflict in `tests/ResponseBuilder/main.cpp` (the `#include` and
-   `t.add` lines of sections 8 and 9 sit next to each other): keep both.
-3. Then: the pipeline page (§9) for steps 7–9, and the `handleCGI` stub
-   (buildResponse never gets a CGI route once A runs the script).
+1. Step 8: finish `boundaryOf`, then the other helpers in the order of the
+   STEP 8 comment, then `handleUpload`'s body, until `make upload` passes. The rules are in the header comment of
+   `sections/08_upload.hpp` and D1–D7 in §6. The traps to watch: the
+   `\r\n` before the delimiter isn't the file's; the body is binary (no
+   `c_str`/`strlen`); only the last path part of the name counts.
+   Then commit and push.
+2. Tell Ivan the CGI entry point (D1): `buildCgiResponse(cgi, route)`,
+   called once the script stops.
+3. The pipeline page (§9) for steps 7–9: step 7's custom pages (cards
+   t14–t17, t20), step 8's handlers (cards t9–t13) and step 9's CGI
+   output. Then the `handleCGI` stub (buildResponse never gets a CGI route
+   once A runs the script).
 4. Step 0, still open: the "Needs agreement" list for Ivan and Paola. The
    slash redirect (Paola) now touches steps 5 and 6: if the router sends it
    as a Redirect, `handleRedirect` already serves it (a test pins that), and
@@ -672,7 +708,7 @@ to be pasted from the Lab's Decision log tab, which was never kept up.)
 - Where Date and Server get added: in toBytes, the date formatted by a helper; Server: webserv; both replace one the response already has (2026-11-13)
 - Default MIME type: application/octet-stream (2026-11-09)
 - Autoindex layout: relative links, folders first then files, each in byte order, uppercase %XX; the markup around them is open (2026-11-13)
-- Upload name clash: (open)
+- Uploads and DELETE: DELETE removes regular files only (std::remove after S_ISREG; 403 for folders and FIFOs, never recursive), 403 when the parent folder isn't writable, 204 on success; uploads take the first multipart/form-data part with a filename, its last path part, into loc->uploadStore (empty: 403); a taken name gives 409, never overwritten; not form-data gives 415, broken multipart 400; 201 with Location loc->path + percentEncode(name) and a short HTML page (2026-12-03)
 - Size limit for files read into memory: over it, 500; the limit itself is set in the code (2026-11-09)
 - Local CGI redirect: a Location that is a path, with no Status, gives 302 like an absolute one; no internal re-route (2026-12-05)
 - CGI output: buildCgiResponse(cgi, route), called by A, never throws; TimedOut 504, Failed 502, Running 500; a script's own Status goes out with its own body, not the server's error page; anything malformed gives 502 (2026-12-05)
@@ -685,5 +721,6 @@ to be pasted from the Lab's Decision log tab, which was never kept up.)
 - [ ] Who passes headRequest (request.method == "HEAD") (Ivan)
 - [ ] The port’s default server in the RouteResult for errors before routing, so custom pages work for 400, 413, 414, 431 and 505 (Ivan)
 - [ ] Location matching for error pages: a shared matchLocation(server, uri), or a GET through routeRequest (Paola)
-- [ ] Uploads and DELETE are yours to carry out, and what filesystemPath means for an Upload: the folder or the final file (Paola)
+- [ ] filesystemPath reaches B decoded, normalized (no `..`, no `//`) and inside the location's root (§3): DELETE removes and uploads write whatever it names, so a `DELETE /upload/../html/index.html` must never get this far (Paola)
+- [ ] Uploads and DELETE are yours to carry out, and what filesystemPath means for an Upload: the folder or the final file (Paola). From step 8, B writes to loc->uploadStore and doesn't read filesystemPath for an Upload; the router should send Upload only for a POST to a location with upload_store (B answers 403 otherwise)
 - [ ] The slash redirect for folders: the router, or you on RouteAction::Directory (Paola)
