@@ -36,7 +36,8 @@ endif
 SRCS		:= main.cpp harness/Harness.cpp
 SHARED_SRCS	:= Tester.cpp Checks.cpp
 REPO_SRCS	:= src/config/ConfigParser.cpp src/config/ServerConfig.cpp \
-			   src/http/HttpResponse.cpp src/http/HttpRequest.cpp
+			   src/http/HttpResponse.cpp src/http/HttpRequest.cpp \
+			   src/cgi/CgiHandler.cpp
 OBJS		:= $(SRCS:%.cpp=$(OBJ_DIR)/%.o) $(SHARED_SRCS:%.cpp=$(OBJ_DIR)/framework/%.o) \
 			   $(REPO_SRCS:%.cpp=$(OBJ_DIR)/repo/%.o)
 DEPS		:= $(OBJS:.o=.d)

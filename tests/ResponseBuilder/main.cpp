@@ -67,6 +67,7 @@ options, colours and summary. only the checks of harness/ are new.
 #include "sections/05_directory.hpp"
 #include "sections/06_redirect.hpp"
 #include "sections/07_errors.hpp"
+#include "sections/09_cgi.hpp"
 
 static const char	*const EXAMPLES =
 	"    ./tester                                   everything\n"
@@ -76,6 +77,7 @@ static const char	*const EXAMPLES =
 	"    ./tester static -f Content-Type -q         step 3's MIME table only\n"
 	"    ./tester redirect -f t8                    triage card t8, in step 6\n"
 	"    ./tester errors -f internal                step 7's internal location only\n"
+	"    ./tester cgi -f Status                     step 9's Status line only\n"
 	"    ./tester -f t3 -v                          triage card t3, input and got\n"
 	"    ./tester --facts conf/default.conf         the location blocks a scene can name\n";
 
@@ -91,6 +93,7 @@ int	main(int argc, char **argv)
 	t.add(5, "directory", "Directory: the slash redirect, the index, the listing, 403", testDirectory);
 	t.add(6, "redirect", "Redirect: the route's code, Location as configured, a short page", testRedirect);
 	t.add(7, "errors", "error pages: the server's page, one hop, internal, Allow, Connection: close", testErrors);
+	t.add(9, "cgi", "CGI output: 504, 502, the headers, Status, Location, the body untouched", testCgi);
 	Sandbox::clearAll();
 	return (t.run());
 }

@@ -327,7 +327,7 @@ drills are in the Field Guide and in the Lab's Build path tab.
   parser's `return` branch keeps `parseStatusCode(args[0], 300, 399)`, then
   throws `ConfigError` with "status code 'N' is not a redirect (301, 302,
   303, 307 or 308)" for anything outside the five.
-- [ ] **7. Error pages. ← current step.** `buildErrorResponse`: `errorPageUri`, match the
+- [x] **7. Error pages.** `buildErrorResponse`: `errorPageUri`, match the
   location, `resolvePath`, read the file. Keep the original code; one hop,
   then `makeError`; a null `route.server` goes straight to `makeError`.
   `Allow` on every 405 (from `loc->allowedMethods`, enum values mapped to
@@ -355,19 +355,62 @@ drills are in the Field Guide and in the Lab's Build path tab.
   open". Decoys at `www/html/errors/404.html` and `www/files/404.html`
   catch a lookup that uses `route.loc` or the first match. The 408 test
   calls `buildErrorResponse` directly, as A would, outside the `try`.
+  **Done 2026-12-03** (`43a5979`; the live checks wait for A's server):
+  43/43, 229/229 overall.
 - [ ] **8. DELETE, then Upload.** DELETE: 204, 404, and 403 for folders,
   never recursive. Upload: the boundary from `Content-Type`, split the
   parts, keep only the last path part of the file name (refuse "", "." and
   ".."), 201 with `Location`, 409 or overwrite on a clash. Done when
   `curl -i -F "file=@cat.png" localhost:8080/upload/` gives 201 with a
   `Location`, and DELETE on it gives 204, then 404.
-- [ ] **9. CGI output.** The entry point agreed with Ivan. TimedOut: 504;
+  **In progress, on the school machine (2026-12-05):** `handleDeleteResource`
+  is written and `handleUpload` started (two of its five helpers, one of
+  them lowercases a string), not pushed yet. Its tests and skeleton are not
+  on this machine either. Push from there, then pull here.
+- [x] **9. CGI output.** The entry point agreed with Ivan. TimedOut: 504;
   Failed or no output: 502. Headers end at `\r\n\r\n` or `\n\n`; at least one
   of Content-Type, Location or Status; `Status` sets the code; an absolute
   `Location` gives 302; other headers pass through; the script's
   `Content-Length` is dropped. Done when
   `curl -i localhost:8080/cgi-bin/hello.py` gives the page, a script that
   never ends gives 504 and one that crashes gives 502.
+  **Decided 2026-12-05** (Ravi's answers): D1 the entry point is
+  `HttpResponse buildCgiResponse(const CgiProcess &cgi, const RouteResult
+  &route)` in `ResponseBuilder.hpp`, called by A once the script stops, and
+  it never throws (to confirm with Ivan); D2 a local `Location` (a path)
+  with no `Status` gives 302 like an absolute one, never an internal
+  re-route; D3 a script's own error status (`Status: 404` + a body) sends
+  the script's body, not the server's error page. Set with them, open to
+  change: Running gives 500; TimedOut and Failed ignore any output; the
+  header section ends at the earlier of `\r\n\r\n` and `\n\n`; a `\r` before
+  each line's `\n` is dropped, spaces and tabs after the `:` skipped;
+  `Status` takes three digits, 200–599, then the end or a space; a bad
+  line, a name `setHeader` refuses or a bad `Status` gives 502.
+  `buildCgiResponse` goes at the end of `ResponseBuilder.cpp`, after
+  `buildErrorResponse`, and its helpers are named `cgi...`: nothing near
+  the step 8 code at school, so the merge stays clean. The `handleCGI` stub
+  stays as it is until then (it sits next to `handleDeleteResource`).
+  **Tests:** section 9 `cgi` (`make cgi`), written by Claude on
+  2026-12-05: 43 tests, all 43 failing against the stub for the right
+  reason (it answers the built-in 500). The test Makefile now also builds
+  `src/cgi/CgiHandler.cpp` (`CgiProcess`). The skeleton is at the end of
+  `ResponseBuilder.cpp`: `cgiHeaderEnd`, `cgiSetHeaders` and
+  `cgiStatusCode` in `#if 0`, then `buildCgiResponse` with numbered steps.
+  **Done 2026-12-09** (the live `curl` checks wait for A's server): 43/43,
+  272/272 overall, root contract tests pass. Ravi's shape, written in four
+  rounds: the `switch` on `cgi.state()` (no `default`), `cgiHeaderEnd`
+  (both `npos`: `npos`; then one `crlf < lf`), `cgiSetHeaders` (a
+  `find('\n', start)` loop, `pop_back` of a trailing `\r`,
+  `find_first_not_of(" \t")`, `""` for an empty value), `cgiStatusCode` (a
+  `for` over the three digits with `std::isdigit`, `value[3]` must be a
+  space, 200–599), and in `buildCgiResponse` the `try` around
+  `cgiSetHeaders` only, "none of the three" with `&&`, `Status` read then
+  erased, `else if` Location → 302. The traps hit on the way: a brace that
+  put the whole line handling inside the `\r` check (an endless loop, one
+  branch never advancing and `npos + 1` wrapping to 0 on the other), `||`
+  for "none of", and `value[4]` for the 4th character. One test of
+  Claude's was wrong (it expected a bare `no` from `body same as`, which
+  only says `yes` or `no: <why>`); it now uses `body has 404 page = no`.
 - [ ] **10. Under load.** Nothing new: the Field Guide's evaluation table, a
   browser pass, `siege -b localhost:8080/` above 99.5% availability with
   flat memory, and a leak check on every error path, with the Field Guide's
@@ -593,23 +636,20 @@ make test ARGS="-f t3 -x"              # ./tester options; ./tester --help lists
   (23 cards, 7 bench) gave identical bytes, all 115 anchors were found, and
   60 walks (every step, both views) ran without a JavaScript error.
 
-## 10. Next up (2026-11-25)
+## 10. Next up (2026-12-09)
 
-Done: steps 1–6 pass (§6) and are pushed (`a39745b` is step 6); the
-pipeline page shows step 6 (§9, version 4). Step 7's tests are written
-(section 7, 24 failing for the right reason).
+Done: steps 1–7 pass (§6) and are pushed (`43a5979` is step 7). Step 9
+passes too (272/272). The pipeline page still shows step 6 (§9, version
+4). Step 8 is half done on the school machine, unpushed.
 
-1. Step 7, error pages: Ravi writes `buildErrorResponse`, the URI matcher,
-   the `internal` check and the two headers until `make errors` passes.
-   The rules are in the header comment of `sections/07_errors.hpp` and
-   D1–D5 in §6. The traps to watch: `route.loc` is not the page's
-   location; a page reader that reuses `handleStaticFile` loops forever;
-   `Allow` and `Connection` must be added on the fallback too, the
-   null-server return included.
-   Then commit, and the pipeline page (§9): `buildErrorResponse`'s three
-   dashed blocks become real, and cards t14–t17 and t20 get the custom
-   pages.
-2. Step 0, still open: the "Needs agreement" list for Ivan and Paola. The
+1. Commit and push step 9. Tell Ivan the entry point (D1):
+   `buildCgiResponse(cgi, route)`, called once the script stops.
+2. At school: push step 8 as it is, then pull here. Expect at most a small
+   conflict in `tests/ResponseBuilder/main.cpp` (the `#include` and
+   `t.add` lines of sections 8 and 9 sit next to each other): keep both.
+3. Then: the pipeline page (§9) for steps 7–9, and the `handleCGI` stub
+   (buildResponse never gets a CGI route once A runs the script).
+4. Step 0, still open: the "Needs agreement" list for Ivan and Paola. The
    slash redirect (Paola) now touches steps 5 and 6: if the router sends it
    as a Redirect, `handleRedirect` already serves it (a test pins that), and
    `handleDirectory`'s own 301 becomes unreachable.
@@ -634,13 +674,14 @@ to be pasted from the Lab's Decision log tab, which was never kept up.)
 - Autoindex layout: relative links, folders first then files, each in byte order, uppercase %XX; the markup around them is open (2026-11-13)
 - Upload name clash: (open)
 - Size limit for files read into memory: over it, 500; the limit itself is set in the code (2026-11-09)
-- Local CGI redirect: (open)
+- Local CGI redirect: a Location that is a path, with no Status, gives 302 like an absolute one; no internal re-route (2026-12-05)
+- CGI output: buildCgiResponse(cgi, route), called by A, never throws; TimedOut 504, Failed 502, Running 500; a script's own Status goes out with its own body, not the server's error page; anything malformed gives 502 (2026-12-05)
 
 ## Agreed with the team
 
 - [ ] Who calls toBytes, and who sets Connection: close (Ivan). From step 7, B sets it on 400, 408 and 413; A has to read it and close the socket after sending, and A calls buildErrorResponse itself for a 408
 - [ ] internal locations: B answers 404 at the top of buildResponse; the router may check too, harmlessly (Paola)
-- [ ] How CGI output reaches you, for example buildCgiResponse(const CgiProcess &, const RouteResult &) (Ivan)
+- [ ] How CGI output reaches you (Ivan). B's side chose `HttpResponse buildCgiResponse(const CgiProcess &cgi, const RouteResult &route)`, declared in ResponseBuilder.hpp (2026-12-05): A calls it once the script has stopped; it reads only state() and output(), closes nothing, and never throws
 - [ ] Who passes headRequest (request.method == "HEAD") (Ivan)
 - [ ] The port’s default server in the RouteResult for errors before routing, so custom pages work for 400, 413, 414, 431 and 505 (Ivan)
 - [ ] Location matching for error pages: a shared matchLocation(server, uri), or a GET through routeRequest (Paola)

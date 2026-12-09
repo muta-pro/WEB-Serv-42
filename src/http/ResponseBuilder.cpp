@@ -374,3 +374,135 @@ HttpResponse buildErrorResponse(int statusCode, const RouteResult &route)
 		response.setHeader("Connection", "close");
 	return response;
 }
+
+/* ---------------------------------------------- STEP 9 skeleton
+CGI output. tests: tests/ResponseBuilder/sections/09_cgi.hpp (`make cgi`),
+its header comment has every rule.
+
+A runs the script, collects what it prints, and calls buildCgiResponse once
+it has stopped. buildResponse never gets the output, so the handleCGI stub
+at the top of this file stays as it is for now.
+
+the helpers sit above the function that calls them, each in #if 0 ...
+#endif until you write it: delete the two lines then. their names all start
+with cgi, so none can clash with a helper of step 8.
+
+	buildCgiResponse
+	  buildErrorResponse      504, 502, 500
+	  cgiHeaderEnd            where the header section ends
+	  cgiSetHeaders           one setHeader per header line
+	  cgiStatusCode           "404 Not Found" -> 404
+
+no lowercase helper: response.headers is a HeaderMap, so
+response.hasHeader("Status") finds "STATUS" and "status" too.
+*/
+
+/* where the header section ends: the earlier of "\r\n\r\n" and "\n\n", or
+npos when there is neither. sepLength gets the length of the one found (4 or
+2), so the caller knows where the body starts. */
+static size_t cgiHeaderEnd(const std::string &out, size_t &sepLength)
+{
+	size_t crlf = out.find("\r\n\r\n");
+	size_t lf = out.find("\n\n");
+	if (crlf == std::string::npos && lf == std::string::npos)
+		return std::string::npos;
+	if (crlf < lf)
+	{
+		sepLength = 4;
+		return crlf;
+	}
+	sepLength = 2;
+	return lf;
+}
+
+/* the header section, one line at a time, into response with setHeader.
+false on a line with no ':'. setHeader's own throw (a bad name, a CR in a
+value) is left to go up: buildCgiResponse catches it. */
+static bool cgiSetHeaders(const std::string &block, HttpResponse &response)
+{
+	size_t start = 0;
+	while (start < block.size())
+	{
+		size_t end = block.find('\n', start);
+		std::string line = block.substr(start, end - start);
+		if (!line.empty() && line.back() == '\r')
+			line.pop_back();
+		size_t colon = line.find(':');
+		if (colon == std::string::npos)
+			return false;
+		size_t valueStart = line.find_first_not_of(" \t", colon + 1);
+		if (valueStart == std::string::npos)
+			response.setHeader(line.substr(0 ,colon), "");
+		else
+			response.setHeader(line.substr(0 ,colon), line.substr(valueStart));
+		if (end == std::string::npos)
+			break;
+		start = end + 1;
+	}
+	return true;
+}
+
+/* "404 Not Found" -> 404. -1 unless it starts with three digits that make
+200 to 599, followed by the end or a space. */
+static int cgiStatusCode(const std::string &value)
+{
+	if (value.size() < 3)
+		return -1;
+	for (size_t i = 0; i < 3; i++)
+	{
+		if (!std::isdigit(static_cast<unsigned char>(value[i])))
+			return -1;
+	}
+	if (value.size() > 3 && value[3] != ' ')
+		return -1;
+	int code = (value[0] - '0') * 100 + (value[1] - '0') * 10 + (value[2] - '0');
+	if (code < 200 || code > 599)
+		return -1;
+	return code;
+}
+
+/* the script's output as the answer, or 504, 502, 500. never throws: A calls
+it outside any try. */
+HttpResponse buildCgiResponse(const CgiProcess &cgi, const RouteResult &route)
+{
+	switch (cgi.state())
+	{
+		case CgiState::Complete:
+			break;
+		case CgiState::Failed:
+			return buildErrorResponse(502, route);
+		case CgiState::Running:
+			return buildErrorResponse(500, route);
+		case CgiState::TimedOut:
+			return buildErrorResponse(504, route);
+	}
+	const std::string &out = cgi.output();
+	size_t sepLength = 0;
+	size_t end = cgiHeaderEnd(out, sepLength);
+	if (end == std::string::npos)
+		return buildErrorResponse(502, route);
+	HttpResponse response = HttpResponse::make(200, out.substr(end + sepLength));
+	try
+	{
+		if(!cgiSetHeaders(out.substr(0, end), response))
+			return buildErrorResponse(502, route);
+	}
+	catch(const std::exception&)
+	{
+		return buildErrorResponse(502, route);
+	}
+	if (!response.hasHeader("Content-Type") && !response.hasHeader("Location")
+		&& !response.hasHeader("Status"))
+		return buildErrorResponse(502, route);
+	if (response.hasHeader("Status"))
+	{
+		int code = cgiStatusCode(response.getHeader("Status"));
+		if (code == -1)
+			return buildErrorResponse(502, route);
+		response.statusCode = code;
+		response.headers.erase("Status");
+	}
+	else if (response.hasHeader("Location"))
+		response.statusCode = 302;
+	return response;
+}
