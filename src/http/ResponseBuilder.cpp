@@ -1,5 +1,6 @@
 #include "http/ResponseBuilder.hpp"
 #include "config/LocationConfig.hpp"
+#include "config/ServerConfig.hpp"
 #include <stdexcept>
 #include <iostream>
 #include <sys/stat.h>
@@ -12,45 +13,14 @@
 #include <cctype>
 #include <cstdio>
 #include <cerrno>
-#include "config/ServerConfig.hpp"
+
 static const off_t LIMIT = (64*1024*1024);
 
-static HttpResponse handleCGI(const HttpRequest &req, const RouteResult &route)
-{
-	(void)req;
-	(void)route;
-	throw std::runtime_error("not implemented yet");
-}
+/* the steps of the build path (docs/http-response-context.md §6), in order.
+a static function has to sit above the function that calls it, so
+buildResponse, the switch that calls every handler, comes last. */
 
-static HttpResponse handleDeleteResource(const HttpRequest &req, const RouteResult &route)
-{
-	(void)req;
-	struct stat info;
-	if (stat(route.filesystemPath.c_str(), &info) != 0)
-		return (buildErrorResponse(404, route));
-	if (!S_ISREG(info.st_mode))
-		return (buildErrorResponse(403, route));
-	if (std::remove(route.filesystemPath.c_str()) != 0)
-	{
-		if (errno == EACCES || errno == EPERM)
-			return (buildErrorResponse(403, route));
-		if (errno == ENOENT)
-			return (buildErrorResponse(404, route));
-		return (buildErrorResponse(500, route));
-	}
-	return (HttpResponse::make(204));
-}
-
-static HttpResponse handleRedirect(const HttpRequest &req, const RouteResult &route)
-{
-	(void)req;
-	std::string page = "<html><body><h1>" + std::to_string(route.StatusCode)
-		+ " " + HttpResponse::reasonFor(route.StatusCode) + "</h1></body></html>";
-	HttpResponse r = HttpResponse::make(route.StatusCode, page);
-	r.setHeader("Location", route.redirectLocation);
-	r.setHeader("Content-Type", "text/html");
-	return r;
-}
+/* ---------------------------------------------- STEP 3: static files */
 
 static bool readFile(const std::string &path, std::string &body)
 {
@@ -116,6 +86,8 @@ static HttpResponse handleStaticFile(const HttpRequest &req, const RouteResult &
 	response.setHeader("Content-Type", mimeType(route.filesystemPath));
 	return response;
 }
+
+/* ---------------------------------------------- STEP 5: directories */
 
 /* "<b>&" -> "&lt;b&gt;&amp;": a name as text on the page */
 static std::string htmlEscape(const std::string &text)
@@ -225,192 +197,20 @@ static HttpResponse handleDirectory(const HttpRequest &req, const RouteResult &r
 	return r;
 }
 
-/* ---------------------------------------------- STEP 8 skeleton
-the helpers of handleUpload, in the order they must appear (a static
-function has to sit above the function that calls it).
+/* ---------------------------------------------- STEP 6: redirects */
 
-each one is wrapped in #if 0 ... #endif, as in step 7: the build stays
-green while the body is only comments. delete the two lines when you write
-that function. the rules and D1-D7: tests/ResponseBuilder/sections/08_upload.hpp.
-
-useful link for the exam https://rank05.42exam.net/?track=legacy
-
-the body is binary: use std::string's find, substr, compare and size only.
-never c_str(), strlen or strcpy on it: they stop at the first NUL byte.
-
-	handleUpload
-	  boundaryOf        415 / 400
-	    lowercase
-	  findFilePart      400
-	    filenameOf
-	  safeName          400
-	  joinPath
-	  saveFile          409 / 500
-	    writeAll
-	  percentEncode, make, buildErrorResponse   (you have these)
-*/
-
-#if 0
-/* "Multipart/Form-Data" -> "multipart/form-data" */
-static std::string lowercase(const std::string &text)
+static HttpResponse handleRedirect(const HttpRequest &req, const RouteResult &route)
 {
-	std::string copy = text;
-	for (size_t i = 0; i < copy.size(); i++)
-		copy[i] = std::tolower(static_cast<unsigned char>(copy[i]));
-	return copy;
-}
-#endif
-
-#if 0
-/* "multipart/form-data; boundary=XyZ" -> 0, and boundary is "XyZ". 415 or 400 when it can't be used */
-static int boundaryOf(const std::string &contentType, std::string &boundary)
-{
-	// 1. the media type is the text before the first ';' (all of it if there's none)
-	// 2. lowercase it. not "multipart/form-data" -> 415 (an empty Content-Type too)
-	// 3. find "boundary=" after the ';', searching a LOWERCASED copy of contentType,
-	//    but take the value from contentType itself: the parameter's name ignores
-	//    case, the boundary doesn't. no ';' or not found -> 400
-	// 4. the value runs to the next ';' or the end. if it starts with '"', it runs to
-	//    the next '"' instead, and the quotes aren't part of it
-	// 5. empty -> 400. otherwise store it in boundary, return 0
-}
-#endif
-
-#if 0
-/* a part's headers -> "cat.png", from filename="cat.png"; false when there is none */
-static bool filenameOf(const std::string &headers, std::string &filename)
-{
-	// 1. find `filename="`, quote included. not `name="`: that one comes first,
-	//    in name="file"
-	// 2. not found -> false
-	// 3. the name runs to the next '"'. none -> false
-	// 4. store it, return true. filename="" is a name too: safeName refuses it later
-}
-#endif
-
-#if 0
-/* the first part with a filename: its name and its bytes. false if there is none, or the body is broken */
-static bool findFilePart(const std::string &body, const std::string &boundary,
-	std::string &filename, std::string &content)
-{
-	// the delimiter is "--" + boundary. the body is
-	//   --XyZ\r\n  headers \r\n\r\n  bytes  \r\n--XyZ\r\n  next part ...  \r\n--XyZ--\r\n
-	// 1. find the first delimiter. none -> false. move past it and the "\r\n" after it
-	// 2. loop over the parts:
-	// 3.   the part's headers end at the next "\r\n\r\n". none -> false
-	// 4.   its bytes start right after those 4 bytes, and end where the next
-	//      "\r\n" + delimiter starts. none -> false (the body was cut short).
-	//      that "\r\n" belongs to the delimiter, not to the file
-	// 5.   filenameOf(the headers) finds one -> store the name and the bytes, return true
-	// 6.   no filename: move past "\r\n" + delimiter. "--" follows -> that was the
-	//      last part, return false. "\r\n" follows -> move past it, next part.
-	//      anything else -> false
-}
-#endif
-
-#if 0
-/* "../../www/html/index.html" -> "index.html"; false for "", ".", ".." or a control byte */
-static bool safeName(const std::string &filename, std::string &name)
-{
-	// 1. keep what comes after the last '/' or '\' (std::string::find_last_of takes
-	//    both at once: "/\\"). none: keep all of it
-	// 2. "", "." or ".." -> false ("dir/" leaves "", "a/.." leaves "..")
-	// 3. any byte below 0x20, or 0x7f -> false (as unsigned char)
-	// 4. store it in name, return true
-}
-#endif
-
-#if 0
-/* "./www/uploads" + "cat.png" -> "./www/uploads/cat.png" */
-static std::string joinPath(const std::string &folder, const std::string &name)
-{
-	// 1. folder, a '/' unless folder already ends in one, then name
-}
-#endif
-
-#if 0
-/* all of bytes into fd; false if a write() fails */
-static bool writeAll(int fd, const std::string &bytes)
-{
-	// 1. how much is written so far, from 0
-	// 2. while that is below bytes.size():
-	// 3.   write() from bytes.data() + written, as many as are left. the result is
-	//      an ssize_t
-	// 4.   -1 -> false. no errno after a write (the subject)
-	// 5.   add what it wrote: like read(), a write() may do less than asked
-	// 6. return true
-}
-#endif
-
-#if 0
-/* bytes into a new file at path: 201, 409 if something is there already, 500 if it can't be written */
-static int saveFile(const std::string &path, const std::string &bytes)
-{
-	// 1. open path with O_WRONLY | O_CREAT | O_EXCL, mode 0644.
-	//    O_EXCL: open fails when anything is there, a folder too. nothing is overwritten
-	// 2. -1: errno EEXIST -> 409, anything else -> 500 (errno is allowed after open)
-	// 3. writeAll, then close the fd whatever writeAll said
-	// 4. writeAll failed -> std::remove(path): half a file is not a file. 500
-	// 5. return 201
-}
-#endif
-
-/* ---------------------------------------------- STEP 8 skeleton, handleUpload
-every "-> code" below is return buildErrorResponse(code, route). */
-static HttpResponse handleUpload(const HttpRequest &req, const RouteResult &route)
-{
-	// 1. route.loc null, or its uploadStore empty -> 403 (uploads refused here)
-	// 2. boundaryOf the Content-Type header. req.header("Content-Type") gives a
-	//    std::string_view ("" when there's none): make a std::string of it.
-	//    not 0 -> that code
-	// 3. findFilePart(req.body, ...) false -> 400
-	// 4. safeName(the filename) false -> 400
-	// 5. saveFile(joinPath(uploadStore, the name), the bytes). not 201 -> that code
-	// 6. 201 with a short page like handleRedirect's ("<h1>201 Created</h1>", from
-	//    reasonFor), Content-Type: text/html,
-	//    Location: route.loc->path + percentEncode(the name)
-	// and in HttpResponse.cpp's table: {415, "Unsupported Media Type"}
-	// delete the three lines below when you write it
 	(void)req;
-	(void)route;
-	throw std::runtime_error("not implemented yet");
+	std::string page = "<html><body><h1>" + std::to_string(route.StatusCode)
+		+ " " + HttpResponse::reasonFor(route.StatusCode) + "</h1></body></html>";
+	HttpResponse r = HttpResponse::make(route.StatusCode, page);
+	r.setHeader("Location", route.redirectLocation);
+	r.setHeader("Content-Type", "text/html");
+	return r;
 }
 
-/*a switch on route.action with a stub per case, no default, so if Paola adds an
-unknown RouteAction it will error, and one try/catch of std::exception answering
-makeError(500).
-*/
-HttpResponse buildResponse(const HttpRequest &req, const RouteResult &route)
-{
-	try
-	{
-		if (route.loc && route.loc->internalOnly)
-			return buildErrorResponse(404, route);
-		switch (route.action)
-		{
-			case RouteAction::CGI:
-				return (handleCGI(req, route));
-			case RouteAction::DeleteResource:
-				return (handleDeleteResource(req, route));
-			case RouteAction::Directory:
-				return (handleDirectory(req, route));
-			case RouteAction::Redirect:
-				return (handleRedirect(req, route));
-			case RouteAction::StaticFile:
-				return (handleStaticFile(req, route));
-			case RouteAction::Upload:
-				return (handleUpload(req, route));
-			case RouteAction::Error:
-				return (buildErrorResponse(route.StatusCode, route));
-		}
-	}
-	catch(const std::exception& e)
-	{
-		std::cerr << "buildResponse: " << e.what() << '\n';
-		return HttpResponse::makeError(500);
-	}
-	return HttpResponse::makeError(500);
-}
+/* ---------------------------------------------- STEP 7: error pages */
 
 /* "/errors/404.html" -> location /errors/; nullptr when no location claims the URI */
 static const LocationConfig *matchLocation(const ServerConfig &server, const std::string &uri)
@@ -511,16 +311,202 @@ HttpResponse buildErrorResponse(int statusCode, const RouteResult &route)
 	return response;
 }
 
-/* ---------------------------------------------- STEP 9 skeleton
-CGI output. tests: tests/ResponseBuilder/sections/09_cgi.hpp (`make cgi`),
+/* ---------------------------------------------- STEP 8: DELETE and uploads */
+
+static HttpResponse handleDeleteResource(const HttpRequest &req, const RouteResult &route)
+{
+	(void)req;
+	struct stat info;
+	if (stat(route.filesystemPath.c_str(), &info) != 0)
+		return (buildErrorResponse(404, route));
+	if (!S_ISREG(info.st_mode))
+		return (buildErrorResponse(403, route));
+	if (std::remove(route.filesystemPath.c_str()) != 0)
+	{
+		if (errno == EACCES || errno == EPERM)
+			return (buildErrorResponse(403, route));
+		if (errno == ENOENT)
+			return (buildErrorResponse(404, route));
+		return (buildErrorResponse(500, route));
+	}
+	return (HttpResponse::make(204));
+}
+
+/* ---------------------------------------------- STEP 8 skeleton
+the helpers of handleUpload, in the order they must appear (a static
+function has to sit above the function that calls it).
+
+each one is wrapped in #if 0 ... #endif, as in step 7: the build stays
+green while the body is only comments. delete the two lines when you write
+that function. the rules and D1-D7: tests/ResponseBuilder/sections/08_upload.hpp.
+
+useful link for the exam https://rank05.42exam.net/?track=legacy
+
+the body is binary: use std::string's find, substr, compare and size only.
+never c_str(), strlen or strcpy on it: they stop at the first NUL byte.
+
+	handleUpload
+	  boundaryOf        415 / 400
+	    lowercase
+	  findFilePart      400
+	    filenameOf
+	  safeName          400
+	  joinPath
+	  saveFile          409 / 500
+	    writeAll
+	  percentEncode, make, buildErrorResponse   (you have these)
+*/
+
+/* "Multipart/Form-Data" -> "multipart/form-data" */
+static std::string lowercase(const std::string &text)
+{
+	std::string copy = text;
+	for (size_t i = 0; i < copy.size(); i++)
+		copy[i] = std::tolower(static_cast<unsigned char>(copy[i]));
+	return copy;
+}
+
+/* "multipart/form-data; boundary=XyZ" -> 0, and boundary is "XyZ". 415 or 400 when it can't be used */
+static int boundaryOf(const std::string &contentType, std::string &boundary)
+{
+	size_t pos = contentType.find(';');
+	std::string mediaType = contentType.substr(0, pos);
+	if (lowercase(mediaType) != "multipart/form-data")
+		return 415;
+	if (pos == std::string::npos)
+		return 400;
+	std::string contentTypeLow = lowercase(contentType);
+	size_t posBoundary = contentTypeLow.find("boundary=", pos);
+	if (posBoundary == std::string::npos)
+		return 400;
+	size_t start = posBoundary + 9;
+	size_t end;
+	if (start < contentType.size() && contentType[start] == '"')
+	{
+		start++;
+		end = contentType.find("\"", start);
+		if (end == std::string::npos)
+			return 400;
+	}
+	else
+		end = contentType.find(";", start);
+	boundary = contentType.substr(start, end - start);
+	if (boundary.empty())
+		return 400;
+	return 0;
+}
+
+/* a part's headers -> "cat.png", from filename="cat.png"; false when there is none */
+static bool filenameOf(const std::string &headers, std::string &filename)
+{
+	size_t pos = headers.find("filename=\"");
+	if (pos == std::string::npos)
+		return false;
+	size_t start = pos + 10;
+	size_t end = headers.find("\"", start);
+	if (end == std::string::npos)
+		return false;
+	filename = headers.substr(start, end - start);
+	return true;
+}
+
+#if 0
+/* the first part with a filename: its name and its bytes. false if there is none, or the body is broken */
+static bool findFilePart(const std::string &body, const std::string &boundary,
+	std::string &filename, std::string &content)
+{
+	// the delimiter is "--" + boundary. the body is
+	//   --XyZ\r\n  headers \r\n\r\n  bytes  \r\n--XyZ\r\n  next part ...  \r\n--XyZ--\r\n
+	// 1. find the first delimiter. none -> false. move past it and the "\r\n" after it
+	// 2. loop over the parts:
+	// 3.   the part's headers end at the next "\r\n\r\n". none -> false
+	// 4.   its bytes start right after those 4 bytes, and end where the next
+	//      "\r\n" + delimiter starts. none -> false (the body was cut short).
+	//      that "\r\n" belongs to the delimiter, not to the file
+	// 5.   filenameOf(the headers) finds one -> store the name and the bytes, return true
+	// 6.   no filename: move past "\r\n" + delimiter. "--" follows -> that was the
+	//      last part, return false. "\r\n" follows -> move past it, next part.
+	//      anything else -> false
+}
+#endif
+
+#if 0
+/* "../../www/html/index.html" -> "index.html"; false for "", ".", ".." or a control byte */
+static bool safeName(const std::string &filename, std::string &name)
+{
+	// 1. keep what comes after the last '/' or '\' (std::string::find_last_of takes
+	//    both at once: "/\\"). none: keep all of it
+	// 2. "", "." or ".." -> false ("dir/" leaves "", "a/.." leaves "..")
+	// 3. any byte below 0x20, or 0x7f -> false (as unsigned char)
+	// 4. store it in name, return true
+}
+#endif
+
+#if 0
+/* "./www/uploads" + "cat.png" -> "./www/uploads/cat.png" */
+static std::string joinPath(const std::string &folder, const std::string &name)
+{
+	// 1. folder, a '/' unless folder already ends in one, then name
+}
+#endif
+
+#if 0
+/* all of bytes into fd; false if a write() fails */
+static bool writeAll(int fd, const std::string &bytes)
+{
+	// 1. how much is written so far, from 0
+	// 2. while that is below bytes.size():
+	// 3.   write() from bytes.data() + written, as many as are left. the result is
+	//      an ssize_t
+	// 4.   -1 -> false. no errno after a write (the subject)
+	// 5.   add what it wrote: like read(), a write() may do less than asked
+	// 6. return true
+}
+#endif
+
+#if 0
+/* bytes into a new file at path: 201, 409 if something is there already, 500 if it can't be written */
+static int saveFile(const std::string &path, const std::string &bytes)
+{
+	// 1. open path with O_WRONLY | O_CREAT | O_EXCL, mode 0644.
+	//    O_EXCL: open fails when anything is there, a folder too. nothing is overwritten
+	// 2. -1: errno EEXIST -> 409, anything else -> 500 (errno is allowed after open)
+	// 3. writeAll, then close the fd whatever writeAll said
+	// 4. writeAll failed -> std::remove(path): half a file is not a file. 500
+	// 5. return 201
+}
+#endif
+
+/* ---------------------------------------------- STEP 8 skeleton, handleUpload
+every "-> code" below is return buildErrorResponse(code, route). */
+static HttpResponse handleUpload(const HttpRequest &req, const RouteResult &route)
+{
+	if (!route.loc || !route.loc->acceptsUploads())
+		return buildErrorResponse(403, route);
+	std::string boundary;
+	int code = boundaryOf(std::string(req.header("Content-Type")), boundary);
+	if (code != 0)
+		return buildErrorResponse(code, route);
+	// 3. findFilePart(req.body, ...) false -> 400
+	// 4. safeName(the filename) false -> 400
+	// 5. saveFile(joinPath(uploadStore, the name), the bytes). not 201 -> that code
+	// 6. 201 with a short page like handleRedirect's ("<h1>201 Created</h1>", from
+	//    reasonFor), Content-Type: text/html,
+	//    Location: route.loc->path + percentEncode(the name)
+	// and in HttpResponse.cpp's table: {415, "Unsupported Media Type"}
+	// delete the three lines below when you write it
+	throw std::runtime_error("not implemented yet");
+}
+
+/* ---------------------------------------------- STEP 9: CGI output
+tests: tests/ResponseBuilder/sections/09_cgi.hpp (`make cgi`),
 its header comment has every rule.
 
 A runs the script, collects what it prints, and calls buildCgiResponse once
 it has stopped. buildResponse never gets the output, so the handleCGI stub
-at the top of this file stays as it is for now.
+below stays as it is for now.
 
-the helpers sit above the function that calls them, each in #if 0 ...
-#endif until you write it: delete the two lines then. their names all start
+the helpers sit above the function that calls them. their names all start
 with cgi, so none can clash with a helper of step 8.
 
 	buildCgiResponse
@@ -532,6 +518,13 @@ with cgi, so none can clash with a helper of step 8.
 no lowercase helper: response.headers is a HeaderMap, so
 response.hasHeader("Status") finds "STATUS" and "status" too.
 */
+
+static HttpResponse handleCGI(const HttpRequest &req, const RouteResult &route)
+{
+	(void)req;
+	(void)route;
+	throw std::runtime_error("not implemented yet");
+}
 
 /* where the header section ends: the earlier of "\r\n\r\n" and "\n\n", or
 npos when there is neither. sepLength gets the length of the one found (4 or
@@ -641,4 +634,42 @@ HttpResponse buildCgiResponse(const CgiProcess &cgi, const RouteResult &route)
 	else if (response.hasHeader("Location"))
 		response.statusCode = 302;
 	return response;
+}
+
+/* ---------------------------------------------- STEP 2: the switch */
+
+/*a switch on route.action with a stub per case, no default, so if Paola adds an
+unknown RouteAction it will error, and one try/catch of std::exception answering
+makeError(500).
+*/
+HttpResponse buildResponse(const HttpRequest &req, const RouteResult &route)
+{
+	try
+	{
+		if (route.loc && route.loc->internalOnly)
+			return buildErrorResponse(404, route);
+		switch (route.action)
+		{
+			case RouteAction::CGI:
+				return (handleCGI(req, route));
+			case RouteAction::DeleteResource:
+				return (handleDeleteResource(req, route));
+			case RouteAction::Directory:
+				return (handleDirectory(req, route));
+			case RouteAction::Redirect:
+				return (handleRedirect(req, route));
+			case RouteAction::StaticFile:
+				return (handleStaticFile(req, route));
+			case RouteAction::Upload:
+				return (handleUpload(req, route));
+			case RouteAction::Error:
+				return (buildErrorResponse(route.StatusCode, route));
+		}
+	}
+	catch(const std::exception& e)
+	{
+		std::cerr << "buildResponse: " << e.what() << '\n';
+		return HttpResponse::makeError(500);
+	}
+	return HttpResponse::makeError(500);
 }

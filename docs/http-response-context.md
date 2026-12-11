@@ -6,7 +6,7 @@
 > and how Ravi works. The repo is the source of truth for code. If anything
 > here disagrees with the code, trust the code and say so.
 
-Last updated: 2026-11-25 · Branch: `response` (made from `main`) · Issue: #9
+Last updated: 2026-12-10 · Branch: `response` (made from `main`) · Issue: #9
 
 ---
 
@@ -198,6 +198,13 @@ function list. Paraphrased; check the PDF for the exact words.
 From the Field Guide. One thin slice at a time. **A step is done when its
 check passes**, not when its reading is ticked. Each step's reading and
 drills are in the Field Guide and in the Lab's Build path tab.
+
+**Where each step's code sits** (since 2026-12-10): `ResponseBuilder.cpp`
+is grouped by step, each group under a `/* ---- STEP N: name */` divider,
+in the order 3, 5, 6, 7, 8, 9, then `buildResponse` (step 2) last. A static
+function has to sit above the function that calls it, and the switch calls
+every handler. New code goes into its own step's group. The test runner
+(`tests/ResponseBuilder/main.cpp`) lists the sections in step order, 1 to 9.
 
 - [ ] **0. Before you code** (about 35 min). The contracts
   (`RouteResult.hpp`, `ResponseBuilder.hpp`, `HttpResponse.hpp/.cpp` and the
@@ -410,14 +417,16 @@ drills are in the Field Guide and in the Lab's Build path tab.
   each line's `\n` is dropped, spaces and tabs after the `:` skipped;
   `Status` takes three digits, 200–599, then the end or a space; a bad
   line, a name `setHeader` refuses or a bad `Status` gives 502.
-  `buildCgiResponse` goes at the end of `ResponseBuilder.cpp`, after
-  `buildErrorResponse`, and its helpers are named `cgi...`: nothing near
-  the step 8 code at school, so the merge stays clean. The `handleCGI` stub
-  stays as it is until then (it sits next to `handleDeleteResource`).
+  The helpers are named `cgi...`, so none can clash with a step 8 helper.
+  While step 8 was still at school, `buildCgiResponse` went at the end of
+  `ResponseBuilder.cpp`, after `buildErrorResponse`, so the merge stayed
+  clean. Since 2026-12-10 it sits in the STEP 9 group (see the start of
+  §6), together with the `handleCGI` stub, which stays as it is for now
+  (§10, item 3).
   **Tests:** section 9 `cgi` (`make cgi`), written by Claude on
   2026-12-05: 43 tests, all 43 failing against the stub for the right
   reason (it answers the built-in 500). The test Makefile now also builds
-  `src/cgi/CgiHandler.cpp` (`CgiProcess`). The skeleton is at the end of
+  `src/cgi/CgiHandler.cpp` (`CgiProcess`). The skeleton went at the end of
   `ResponseBuilder.cpp`: `cgiHeaderEnd`, `cgiSetHeaders` and
   `cgiStatusCode` in `#if 0`, then `buildCgiResponse` with numbered steps.
   **Done 2026-12-09** (the live `curl` checks wait for A's server): 43/43,
@@ -522,7 +531,10 @@ make facts FILE=conf/default.conf      # the location blocks and roots a scene c
 make test ARGS="-f t3 -x"              # ./tester options; ./tester --help lists them
 ```
 
-- **Sections so far:** 8 `upload` (63 tests, 2026-12-03: DELETE's 204,
+- **Sections so far** (`main.cpp` runs them in step order, 1 to 9; newest
+  first here): 9 `cgi` (43 tests, 2026-12-05: 504, 502 and 500 from the
+  script's state, where the header section ends, each header line,
+  `Status`, `Location` giving 302, the body untouched). 8 `upload` (63 tests, 2026-12-03: DELETE's 204,
   404 and 403, with an empty folder, a FIFO and whose permission counts;
   cards t9–t13; the multipart bytes, the boundary, the file name, which
   part, 415 and 400, `upload_store`, 201 with an encoded `Location`, the
@@ -648,14 +660,64 @@ make test ARGS="-f t3 -x"              # ./tester options; ./tester --help lists
   500 px: the 390 px walk loads the page in a 390 px iframe
   (`--allow-file-access-from-files`, the result copied out on the iframe's
   load).
+- **Updated 2026-12-10 for steps 7 and 9 and the DELETE half of step 8**
+  (version 5). Embedded: `ResponseBuilder.cpp` as regrouped by step on
+  2026-12-10 (`ba19135`'s code in step order, not committed yet),
+  `HttpResponse.cpp` (the 415 phrase), `ResponseBuilder.hpp`
+  (`buildCgiResponse`), the harness (the `content` fact), and three new
+  headers for the code viewer: `ServerConfig.hpp`, `HttpMethod.hpp`,
+  `CgiProcess.hpp`. The JS copy runs `buildErrorResponse`,
+  `errorPageOrBuiltIn`, `errorPageUri`, `matchLocation`, `loadPage`,
+  `allowList`, `methodName`, the internal check at the top of
+  `buildResponse`, `handleDeleteResource`, and `buildCgiResponse` with
+  `cgiHeaderEnd`, `cgiSetHeaders` and `cgiStatusCode`. `STUBS` is down to
+  Upload and CGI. `LIMIT` moved to the top of the file, so `FUNCS` has a
+  one-line entry, `limit` (a signature line that ends in `;` is a function
+  of one line). Each site carries `errorPages` as a map. Two new sites,
+  `pages` and `e405`, come from configs the step 7 tests write (their facts
+  from `./tester --facts` on a copy). The `fs` model: DELETE takes the key
+  out of the trace's own copy, and `writable: false` on a folder means
+  mode 0555 (std::remove fails with EACCES). A scenario may set
+  `entry: 'cgi'`, where A hands a `CgiProcess` (`cgi: { state, output }`)
+  to `buildCgiResponse`, or `entry: 'error'`, where A calls
+  `buildErrorResponse` itself (the 408). Cards t12–t17 and t20–t22 have `fs`
+  models and, where the suite has them, the suite's own test text. t21 and
+  t22 are CGI cards now. t9–t11 still wait (`waits`: the upload half). New
+  scenes: e1–e8 (step 7), x1–x5 (DELETE), c1–c10 (step 9). The scenario
+  list groups the scenes by step. In the Pipeline view, B's three ways in
+  are blocks under "one request": `buildResponse()`, `buildErrorResponse()`
+  and `buildCgiResponse()`. `buildErrorResponse()` holds the shared work:
+  `errorPageOrBuiltIn()` with its six helpers, `allowList()` and
+  `setHeader()`. Every caller has a small block of its own that counts its
+  calls (`sf.error`, `dir.error`, `del.error`, `h.error`, `int.error`,
+  `cgi.error`), while the work lights up under the one
+  `buildErrorResponse()` block: the dirIndex rule again. `internal` is a
+  part block above `switch`. Only Upload and CGI stay dashed. The update
+  script reads 32 test texts from the section files (`@@file|name@@` in its
+  chunk files). Results: 62 of 62 scenarios identical in the C++ (ASan,
+  UBSan) and the JS copy (t18 page only). The check compares the route, the
+  status, the headers, the body, the bytes (Date masked; the C++ one is an
+  IMF-fixdate) and the disk afterwards. 36 functions and 397 anchors found;
+  25 phrases and 10 MIME types read. Three mistakes planted in the JS copy
+  (Allow's order, the internal check, the earlier separator) gave 12
+  differences, so the check does catch mistakes. 126 walks at 1400 px and
+  126 at 390 px (63 scenarios in both views; 8,740 steps, 4,788 block
+  clicks and 977 call-tree clicks each) ran without a JavaScript error, a
+  warning, an empty step message, or the page scrolling sideways. A
+  call-tree click jumps to that call's first step, so the walker goes back
+  to the last step before each click. The scripts
+  (`update.js` with `chunks_engine.txt`, `chunks_data.txt` and
+  `chunks_ui.txt`; `check.js`; `walker.js`, and `narrow.html`, the 390 px
+  iframe wrapper) lived in the scratchpad.
 - How it works: like the ConfigParser Pipeline page. It embeds the C++ files
   and runs a JavaScript copy of them that records every call. Line numbers
   come from snippets (`ANCHORS` in the trace engine), so code that only
   moves keeps working. `reasonFor`'s table is read from the embedded
   `HttpResponse.cpp`, so a phrase added there shows up by itself.
-- To update after a step: `Artifact read` the URL (it comes back with the
-  publish wrapper, `<!doctype ...><body>`; strip it before publishing
-  again). Replace the embedded files that changed, port the new C++ to the
+- To update after a step: read the page as a file (`read_file` with
+  `paths: ["index.html"]` saves it to disk). It comes back with the publish
+  wrapper, `<!doctype ...><body>`. Since version 5 the page is published
+  whole, wrapper included, from the file (`publish_files`). Replace the embedded files that changed, port the new C++ to the
   JS copy (a function per C++ function, `FUNCS` and `ANCHORS` entries, an
   `FN` description), and turn the step's dashed block into a real one.
 - Then check the copy against the real code: every scenario through the C++
@@ -665,13 +727,19 @@ make test ARGS="-f t3 -x"              # ./tester options; ./tester --help lists
   (23 cards, 7 bench) gave identical bytes, all 115 anchors were found, and
   60 walks (every step, both views) ran without a JavaScript error.
 
-## 10. Next up (2026-12-09)
+## 10. Next up (2026-12-10)
 
 Done: steps 1–7 and 9 pass (§6) and are pushed (`43a5979` is step 7,
-`081def9` step 9, 272/272 at the time). The pipeline page still shows
-step 6 (§9, version 4). Step 8 is under way: `handleDeleteResource`, the
+`081def9` step 9, 272/272 at the time). The pipeline page shows steps 1–7,
+9 and DELETE (§9, version 5, 2026-12-10). Step 8 is under way: `handleDeleteResource`, the
 415 phrase and `lowercase` are written and `boundaryOf` is started; the
 other six helpers and `handleUpload`'s body are still skeletons.
+
+On 2026-12-10, after the school merge, `ResponseBuilder.cpp` was regrouped
+by step and the runner's sections 8 and 9 were put back in order (see the
+start of §6). Only the order changed, not the code: the suite gives the
+same result before and after, 291 passed and 45 failed, every failure in
+`upload` (18/63).
 
 1. Step 8: finish `boundaryOf`, then the other helpers in the order of the
    STEP 8 comment, then `handleUpload`'s body, until `make upload` passes. The rules are in the header comment of
@@ -681,10 +749,13 @@ other six helpers and `handleUpload`'s body are still skeletons.
    Then commit and push.
 2. Tell Ivan the CGI entry point (D1): `buildCgiResponse(cgi, route)`,
    called once the script stops.
-3. The pipeline page (§9) for steps 7–9: step 7's custom pages (cards
-   t14–t17, t20), step 8's handlers (cards t9–t13) and step 9's CGI
-   output. Then the `handleCGI` stub (buildResponse never gets a CGI route
-   once A runs the script).
+3. The pipeline page (§9): steps 7 and 9 and DELETE are on it (version 5,
+   2026-12-10). When `make upload` passes, port `handleUpload` and its
+   helpers to the JS copy, turn the dashed Upload block into a real one,
+   give cards t9–t11 their `fs` models (drop `waits`), and add upload
+   scenes from section 8 (415, 400, 409 by a folder, the CRLF trap, a
+   binary body). Then the `handleCGI` stub (buildResponse never gets a CGI
+   route once A runs the script).
 4. Step 0, still open: the "Needs agreement" list for Ivan and Paola. The
    slash redirect (Paola) now touches steps 5 and 6: if the router sends it
    as a Redirect, `handleRedirect` already serves it (a test pins that), and
