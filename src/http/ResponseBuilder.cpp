@@ -410,11 +410,42 @@ static bool filenameOf(const std::string &headers, std::string &filename)
 	return true;
 }
 
-#if 0
 /* the first part with a filename: its name and its bytes. false if there is none, or the body is broken */
 static bool findFilePart(const std::string &body, const std::string &boundary,
 	std::string &filename, std::string &content)
 {
+	std::string delimiter = "--" + boundary;
+	size_t pos = body.find(delimiter);
+	if (pos == std::string::npos)
+		return false;
+	pos += delimiter.size();
+	if (body.compare(pos, 2, "\r\n") != 0)
+		return false;
+	else
+		pos += 2;
+	while (true)
+	{
+		size_t headersEnd = body.find("\r\n\r\n", pos);
+		if (headersEnd == std::string::npos)
+			return false;
+		size_t bytesStart = headersEnd + 4;
+		size_t bytesEnd = body.find("\r\n" + delimiter, bytesStart);
+		if (bytesEnd == std::string::npos)
+			return false;
+		std::string headers = body.substr(pos, headersEnd - pos);
+		if (filenameOf(headers, filename))
+		{
+			content = body.substr(bytesStart, bytesEnd - bytesStart);
+			return true;
+		}
+		else
+			pos = bytesEnd + 2 + delimiter.size();
+		if (body.compare(pos, 2, "--") == 0)
+			return false;
+		if (body.compare(pos, 2, "\r\n") != 0)
+			return false;
+		pos += 2;
+	}
 	// the delimiter is "--" + boundary. the body is
 	//   --XyZ\r\n  headers \r\n\r\n  bytes  \r\n--XyZ\r\n  next part ...  \r\n--XyZ--\r\n
 	// 1. find the first delimiter. none -> false. move past it and the "\r\n" after it
@@ -428,7 +459,6 @@ static bool findFilePart(const std::string &body, const std::string &boundary,
 	//      last part, return false. "\r\n" follows -> move past it, next part.
 	//      anything else -> false
 }
-#endif
 
 #if 0
 /* "../../www/html/index.html" -> "index.html"; false for "", ".", ".." or a control byte */
@@ -487,7 +517,9 @@ static HttpResponse handleUpload(const HttpRequest &req, const RouteResult &rout
 	int code = boundaryOf(std::string(req.header("Content-Type")), boundary);
 	if (code != 0)
 		return buildErrorResponse(code, route);
-	// 3. findFilePart(req.body, ...) false -> 400
+	std::string filename, content;
+	if(!findFilePart(req.body, boundary, filename, content))
+		return buildErrorResponse(400, route);
 	// 4. safeName(the filename) false -> 400
 	// 5. saveFile(joinPath(uploadStore, the name), the bytes). not 201 -> that code
 	// 6. 201 with a short page like handleRedirect's ("<h1>201 Created</h1>", from
