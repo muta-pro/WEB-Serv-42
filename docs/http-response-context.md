@@ -143,7 +143,7 @@ C. That is the precondition of `resolvePath`; B doesn't redo it.
 ## 4. State of the response side
 
 From the Field Guide's inventory (repo at `main` 37e497c, `config` a2dbb72).
-Rows updated 2026-11-17 for steps 2–6:
+Rows updated 2026-12-15 for steps 2–9:
 
 | Piece | State | Notes |
 |---|---|---|
@@ -153,9 +153,9 @@ Rows updated 2026-11-17 for steps 2–6:
 | `reasonFor(code)` | done | 24 codes. Step 4 added 303, 304, 307 and 308 and renamed 413 Content Too Large |
 | `setHeader(name, value)` | done | throws `std::invalid_argument` on an empty name, a name with whitespace, `:`, CR or LF, or a value with CR or LF. Blocks header injection, and it is a throw B must catch |
 | `toBytes(response, headRequest)` | done, tested | status line, CRLF headers, one `Content-Length` computed from the body (a supplied one is removed), no body and no length for 1xx, 204 and 304, HEAD keeps the length and drops the bytes. Pinned by `tests/contracts.cpp` lines 67–78 |
-| `buildResponse`, `buildErrorResponse` | partly | the switch and catch from step 2. StaticFile, Directory and Redirect are done (steps 3, 5, 6), and `buildErrorResponse` with the server's pages, `internal`, `Allow` and `Connection: close` (step 7); CGI, DeleteResource and Upload still throw |
+| `buildResponse`, `buildErrorResponse` | partly | the switch and catch from step 2. StaticFile, Directory and Redirect are done (steps 3, 5, 6), and `buildErrorResponse` with the server's pages, `internal`, `Allow` and `Connection: close` (step 7); DeleteResource and Upload (step 8). Only the CGI case still throws: A calls `buildCgiResponse` instead (step 9) |
 | `Date`, `Server` headers | done | added by `toBytes` (step 4) |
-| uploads, DELETE, CGI output | missing | steps 8–9, §6 |
+| uploads, DELETE, CGI output | done | steps 8–9, §6. The live `curl -i` checks wait for A's server |
 
 Flagged, not fixed:
 - **Doc vs header.** The architecture doc calls three `RouteResult` members
@@ -364,7 +364,7 @@ every handler. New code goes into its own step's group. The test runner
   calls `buildErrorResponse` directly, as A would, outside the `try`.
   **Done 2026-12-03** (`43a5979`, 43/43; the live `curl -i` checks wait
   for A's server).
-- [ ] **8. DELETE, then Upload. ← current step.** DELETE: 204, 404, and 403 for folders,
+- [x] **8. DELETE, then Upload.** DELETE: 204, 404, and 403 for folders,
   never recursive. Upload: the boundary from `Content-Type`, split the
   parts, keep only the last path part of the file name (refuse "", "." and
   ".."), 201 with `Location`, 409 or overwrite on a clash. Done when
@@ -398,6 +398,12 @@ every handler. New code goes into its own step's group. The test runner
   read-only `upload_store`); and five "no fd left open". The CRLF trap,
   binary bytes, `--XyZ` inside a line and curl's own captured body are
   checked byte for byte with the new `content <path>` fact.
+  **Done 2026-12-15:** 63/63, 336/336 over all nine sections (not yet
+  committed when written). DELETE was written at school (`ba19135`); the
+  upload helpers came one or two per session (`boundaryOf` and `filenameOf`
+  in `4b196ca`, then `findFilePart`, then `safeName`, `joinPath`,
+  `writeAll`, `saveFile` and the 201), each round with the pass count named
+  first: 30, 38, 40, 63. The live `curl -i -F` check waits for A's server.
 - [x] **9. CGI output.** The entry point agreed with Ivan. TimedOut: 504;
   Failed or no output: 502. Headers end at `\r\n\r\n` or `\n\n`; at least one
   of Content-Type, Location or Status; `Status` sets the code; an absolute
@@ -727,39 +733,31 @@ make test ARGS="-f t3 -x"              # ./tester options; ./tester --help lists
   (23 cards, 7 bench) gave identical bytes, all 115 anchors were found, and
   60 walks (every step, both views) ran without a JavaScript error.
 
-## 10. Next up (2026-12-10)
+## 10. Next up (2026-12-15)
 
-Done: steps 1–7 and 9 pass (§6) and are pushed (`43a5979` is step 7,
-`081def9` step 9, 272/272 at the time). The pipeline page shows steps 1–7,
-9 and DELETE (§9, version 5, 2026-12-10). Step 8 is under way: `handleDeleteResource`, the
-415 phrase and `lowercase` are written and `boundaryOf` is started; the
-other six helpers and `handleUpload`'s body are still skeletons.
+Done: all nine steps of the build path pass (§6), 336/336. Steps 1–7 and 9
+are pushed (`43a5979` is step 7, `081def9` step 9); step 8's DELETE is in
+`ba19135`, `boundaryOf` and `filenameOf` in `4b196ca`, and the rest of the
+upload (`findFilePart` to the 201) was not committed yet when this was
+written. The pipeline page shows every step (§9, version 6, 2026-12-15).
 
-On 2026-12-10, after the school merge, `ResponseBuilder.cpp` was regrouped
-by step and the runner's sections 8 and 9 were put back in order (see the
-start of §6). Only the order changed, not the code: the suite gives the
-same result before and after, 291 passed and 45 failed, every failure in
-`upload` (18/63).
-
-1. Step 8: finish `boundaryOf`, then the other helpers in the order of the
-   STEP 8 comment, then `handleUpload`'s body, until `make upload` passes. The rules are in the header comment of
-   `sections/08_upload.hpp` and D1–D7 in §6. The traps to watch: the
-   `\r\n` before the delimiter isn't the file's; the body is binary (no
-   `c_str`/`strlen`); only the last path part of the name counts.
-   Then commit and push.
+1. Commit and push step 8. Before that, if wanted, tidy the skeleton's
+   leftovers in `ResponseBuilder.cpp`: the STEP 8 comment still says each
+   helper is inside `#if 0`, the two dividers still say "skeleton", and
+   `joinPath` keeps its "// 1." line. Comments only; the page finds its
+   lines by snippet, so it keeps working.
 2. Tell Ivan the CGI entry point (D1): `buildCgiResponse(cgi, route)`,
-   called once the script stops.
-3. The pipeline page (§9): steps 7 and 9 and DELETE are on it (version 5,
-   2026-12-10). When `make upload` passes, port `handleUpload` and its
-   helpers to the JS copy, turn the dashed Upload block into a real one,
-   give cards t9–t11 their `fs` models (drop `waits`), and add upload
-   scenes from section 8 (415, 400, 409 by a folder, the CRLF trap, a
-   binary body). Then the `handleCGI` stub (buildResponse never gets a CGI
-   route once A runs the script).
-4. Step 0, still open: the "Needs agreement" list for Ivan and Paola. The
-   slash redirect (Paola) now touches steps 5 and 6: if the router sends it
-   as a Redirect, `handleRedirect` already serves it (a test pins that), and
-   `handleDirectory`'s own 301 becomes unreachable.
+   called once the script stops. Then settle what a CGI route that does
+   reach `buildResponse` should get: the `handleCGI` stub is the only part
+   still dashed on the page.
+3. Step 0, still open: the "Needs agreement" list for Ivan and Paola. The
+   slash redirect (Paola) touches steps 5 and 6: if the router sends it as
+   a Redirect, `handleRedirect` already serves it (a test pins that), and
+   `handleDirectory`'s own 301 becomes unreachable. For uploads, D7's
+   `Location: loc->path + name` is right only while `upload_store` is the
+   location's root (scene u11 on the page shows the case where it isn't);
+   what `filesystemPath` means for an Upload is still Paola's question.
+4. The live checks of every step (`curl -i`, §6) once A's server runs.
 
 Later: a pipeline page for the whole server, following one request from
 `recv()` through the parser, the router, `buildResponse` and `toBytes` to

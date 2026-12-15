@@ -446,66 +446,69 @@ static bool findFilePart(const std::string &body, const std::string &boundary,
 			return false;
 		pos += 2;
 	}
-	// the delimiter is "--" + boundary. the body is
-	//   --XyZ\r\n  headers \r\n\r\n  bytes  \r\n--XyZ\r\n  next part ...  \r\n--XyZ--\r\n
-	// 1. find the first delimiter. none -> false. move past it and the "\r\n" after it
-	// 2. loop over the parts:
-	// 3.   the part's headers end at the next "\r\n\r\n". none -> false
-	// 4.   its bytes start right after those 4 bytes, and end where the next
-	//      "\r\n" + delimiter starts. none -> false (the body was cut short).
-	//      that "\r\n" belongs to the delimiter, not to the file
-	// 5.   filenameOf(the headers) finds one -> store the name and the bytes, return true
-	// 6.   no filename: move past "\r\n" + delimiter. "--" follows -> that was the
-	//      last part, return false. "\r\n" follows -> move past it, next part.
-	//      anything else -> false
 }
 
-#if 0
 /* "../../www/html/index.html" -> "index.html"; false for "", ".", ".." or a control byte */
 static bool safeName(const std::string &filename, std::string &name)
 {
-	// 1. keep what comes after the last '/' or '\' (std::string::find_last_of takes
-	//    both at once: "/\\"). none: keep all of it
-	// 2. "", "." or ".." -> false ("dir/" leaves "", "a/.." leaves "..")
-	// 3. any byte below 0x20, or 0x7f -> false (as unsigned char)
-	// 4. store it in name, return true
+	size_t pos = filename.find_last_of("/\\");
+	if (pos == std::string::npos)
+		name = filename;
+	else
+		name = filename.substr(pos + 1);
+	if (name.empty() || name == "." || name == "..")
+		return false;
+	for (size_t i = 0; i < name.size(); i++)
+	{
+		unsigned char c = static_cast<unsigned char>(name[i]);
+		if (c < 0x20 || c == 0x7f)
+			return false;
+	}
+	return true;
 }
-#endif
 
-#if 0
 /* "./www/uploads" + "cat.png" -> "./www/uploads/cat.png" */
 static std::string joinPath(const std::string &folder, const std::string &name)
 {
-	// 1. folder, a '/' unless folder already ends in one, then name
+	if (!folder.empty() && folder.back() == '/')
+		return folder + name;
+	return folder + "/" + name;
 }
-#endif
 
-#if 0
 /* all of bytes into fd; false if a write() fails */
 static bool writeAll(int fd, const std::string &bytes)
 {
-	// 1. how much is written so far, from 0
-	// 2. while that is below bytes.size():
-	// 3.   write() from bytes.data() + written, as many as are left. the result is
-	//      an ssize_t
-	// 4.   -1 -> false. no errno after a write (the subject)
-	// 5.   add what it wrote: like read(), a write() may do less than asked
-	// 6. return true
+	size_t written = 0;
+	while (written < bytes.size())
+	{
+		ssize_t count = write(fd, bytes.data() + written, bytes.size() - written);
+		if (count == -1)
+			return false;
+		written += count;
+	}
+	return true;
 }
-#endif
 
-#if 0
 /* bytes into a new file at path: 201, 409 if something is there already, 500 if it can't be written */
 static int saveFile(const std::string &path, const std::string &bytes)
 {
-	// 1. open path with O_WRONLY | O_CREAT | O_EXCL, mode 0644.
-	//    O_EXCL: open fails when anything is there, a folder too. nothing is overwritten
-	// 2. -1: errno EEXIST -> 409, anything else -> 500 (errno is allowed after open)
-	// 3. writeAll, then close the fd whatever writeAll said
-	// 4. writeAll failed -> std::remove(path): half a file is not a file. 500
-	// 5. return 201
+	int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0644);
+	if (fd == -1)
+	{
+		if (errno == EEXIST)
+			return 409;
+		else
+			return 500;
+	}
+	bool written = writeAll(fd, bytes);
+	close(fd);
+	if (!written)
+	{
+		std::remove(path.c_str());
+		return 500;
+	}
+	return 201;
 }
-#endif
 
 /* ---------------------------------------------- STEP 8 skeleton, handleUpload
 every "-> code" below is return buildErrorResponse(code, route). */
@@ -520,14 +523,18 @@ static HttpResponse handleUpload(const HttpRequest &req, const RouteResult &rout
 	std::string filename, content;
 	if(!findFilePart(req.body, boundary, filename, content))
 		return buildErrorResponse(400, route);
-	// 4. safeName(the filename) false -> 400
-	// 5. saveFile(joinPath(uploadStore, the name), the bytes). not 201 -> that code
-	// 6. 201 with a short page like handleRedirect's ("<h1>201 Created</h1>", from
-	//    reasonFor), Content-Type: text/html,
-	//    Location: route.loc->path + percentEncode(the name)
-	// and in HttpResponse.cpp's table: {415, "Unsupported Media Type"}
-	// delete the three lines below when you write it
-	throw std::runtime_error("not implemented yet");
+	std::string name;
+	if (!safeName(filename, name))
+		return buildErrorResponse(400, route);
+	code = saveFile(joinPath(route.loc->uploadStore, name), content);
+	if (code != 201)
+		return buildErrorResponse(code, route);
+	std::string page = "<html><body><h1>201 " + HttpResponse::reasonFor(201)
+		+ "</h1></body></html>";
+	HttpResponse r = HttpResponse::make(201, page);
+	r.setHeader("Location", joinPath(route.loc->path, percentEncode(name)));
+	r.setHeader("Content-Type", "text/html");
+	return r;
 }
 
 /* ---------------------------------------------- STEP 9: CGI output
