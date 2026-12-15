@@ -255,6 +255,20 @@ inline void	testToBytes(Tester &t)
 			return (response);
 		}, "GET /",
 		{"wire header Content-Length = 5", "wire body size = 5"});
+	/*
+	added 2026-12-15: toBytes never chunks, so a Transfer-Encoding the
+	response already has (a CGI script may print one) is dropped. next to
+	the Content-Length, it would make the client read the body as chunks.
+	*/
+	wireFacts("a Transfer-Encoding set by hand never goes out: the body isn't chunked",
+		"make(200, \"hello\") · setHeader(\"Transfer-Encoding\", \"chunked\")",
+		[] {
+			HttpResponse	response = HttpResponse::make(200, "hello");
+
+			response.setHeader("Transfer-Encoding", "chunked");
+			return (response);
+		}, "GET /",
+		{"wire header Transfer-Encoding = (none)", "wire header Content-Length = 5", "wire body size = 5"});
 	wireFacts("the response's own headers still go out", "make(301) · setHeader(\"Location\", \"/new/\")",
 		[] {
 			HttpResponse	response = HttpResponse::make(301);

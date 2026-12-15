@@ -212,6 +212,25 @@ inline void	testDirectory(Tester &t)
 		Scene("GET /files/locked/").route(RouteAction::Directory, "/files/")
 			.dir("www/files/locked", 0000),
 		{"status = 403"});
+	/*
+	added 2026-12-15: the router always sends a Directory route with its
+	location. without one, the handler would read through a null pointer
+	and end the whole server, so it answers 500: the router's mistake, not
+	the client's. the folder exists, so the check is what answers.
+	*/
+	t.test("a Directory route without a location: 500, not a crash",
+		"GET /files/ · Directory, location /files/, then route.loc = nullptr",
+		gives("status = 500"), [] {
+		Sandbox		box;
+
+		box.dir("www/files");
+		Site		site(defaultConfig());
+		HttpRequest	req = request("GET /files/");
+		RouteResult	route = site.route(RouteAction::Directory, req, "/files/");
+
+		route.loc = nullptr;
+		return ("status = " + std::to_string(buildResponse(req, route).statusCode));
+	});
 
 	/* ------------------------------------------------ HEAD */
 

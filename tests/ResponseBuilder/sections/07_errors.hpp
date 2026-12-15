@@ -32,9 +32,9 @@ buildErrorResponse.
 then, on every error answer, custom page or built-in:
 	Allow             on a 405, from route.loc->allowedMethods, in the set's
 	                  order (the enum's: GET, POST, HEAD, DELETE), ", " between
-	Connection: close on 400, 408 and 413. the header only announces it: A
-	                  reads it and closes the socket after sending (to agree
-	                  with Ivan)
+	Connection: close on 408 and on every code the parser stops on (400, 413,
+	                  414, 431, 505). the header only announces it: A reads it
+	                  and closes the socket after sending (to agree with Ivan)
 
 and `internal` (conf/default.conf: location /errors/ { internal; }): a
 request the router matched to an internal location gets a 404, whatever
@@ -51,14 +51,16 @@ decided 2026-11-25 (handover §6, step 7):
 	   return don't matter (nginx serves the page as a GET).
 	D4 a 405 without a location gets no Allow: there is nothing to build it
 	   from, and the router only knows 405 after matching.
-	D5 Connection: close on 400, 408 and 413 only.
+	D5 Connection: close on 400, 408 and 413 only. widened 2026-12-15 to
+	   every code the parser stops on, so 414, 431 and 505 too: after any of
+	   them, the rest of the connection can't be read as a next request.
 
 the groups:
 	the server's page       the page, its code, its location's root, its type
 	one hop                 every way the page can fail: the built-in page, same code
 	internal                /errors/ answers 404 to a client
 	Allow                   on every 405, from the location
-	Connection: close       400, 408, 413, and nothing else
+	Connection: close       400, 408, 413, 414, 431, 505, and nothing else
 	HEAD                    the page's length, none of its bytes
 	file descriptors        none left open, page or no page
 
@@ -248,8 +250,9 @@ inline void	testErrors(Tester &t)
 	/*
 	after a 400 the server can't tell where the request ended; after a 413
 	the body was never read, so its bytes would be parsed as the next
-	request; a 408 means the client is too slow to keep. for each, the
-	connection ends after this answer.
+	request; a 408 means the client is too slow to keep. after a 414, 431 or
+	505 the parser stopped partway through the request line or the headers,
+	as after a 400. for each, the connection ends after this answer.
 	*/
 	responds(t, "400 before routing: Connection: close",
 		Scene("GET /").errorBeforeRouting(400),
@@ -261,6 +264,11 @@ inline void	testErrors(Tester &t)
 	responds(t, "413 from a location: Connection: close",
 		Scene("POST /upload/").error(413, "/upload/").www(),
 		{"status = 413", "header Connection = close"});
+	/* added 2026-12-15: the parser's other codes */
+	for (int code : {414, 431, 505})
+		responds(t, std::to_string(code) + " before routing: Connection: close",
+			Scene("GET /").errorBeforeRouting(code),
+			{"status = " + std::to_string(code), "header Connection = close"});
 	responds(t, "400 with a page of its own: Connection: close too",
 		Scene("GET /")
 			.config(errorConfig("error_page 400 /errors/400.html;"))

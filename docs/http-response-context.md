@@ -6,7 +6,7 @@
 > and how Ravi works. The repo is the source of truth for code. If anything
 > here disagrees with the code, trust the code and say so.
 
-Last updated: 2026-12-10 · Branch: `response` (made from `main`) · Issue: #9
+Last updated: 2026-12-15 · Branch: `response` (made from `main`) · Issue: #9
 
 ---
 
@@ -150,10 +150,10 @@ Rows updated 2026-12-15 for steps 2–9:
 | `HttpResponse` | done | `statusCode`, `headers` (case-insensitive `HeaderMap`), `body` (`std::string`, binary-safe) |
 | `make(code, body)` | done | |
 | `makeError(code)` | done | the built-in `<html><body><h1>404 Not Found</h1></body></html>` with `Content-Type: text/html`. The fallback whenever a custom page fails |
-| `reasonFor(code)` | done | 24 codes. Step 4 added 303, 304, 307 and 308 and renamed 413 Content Too Large |
+| `reasonFor(code)` | done | 25 codes. Step 4 added 303, 304, 307 and 308 and renamed 413 Content Too Large; step 8 added 415 |
 | `setHeader(name, value)` | done | throws `std::invalid_argument` on an empty name, a name with whitespace, `:`, CR or LF, or a value with CR or LF. Blocks header injection, and it is a throw B must catch |
-| `toBytes(response, headRequest)` | done, tested | status line, CRLF headers, one `Content-Length` computed from the body (a supplied one is removed), no body and no length for 1xx, 204 and 304, HEAD keeps the length and drops the bytes. Pinned by `tests/contracts.cpp` lines 67–78 |
-| `buildResponse`, `buildErrorResponse` | partly | the switch and catch from step 2. StaticFile, Directory and Redirect are done (steps 3, 5, 6), and `buildErrorResponse` with the server's pages, `internal`, `Allow` and `Connection: close` (step 7); DeleteResource and Upload (step 8). Only the CGI case still throws: A calls `buildCgiResponse` instead (step 9) |
+| `toBytes(response, headRequest)` | done, tested | status line, CRLF headers, one `Content-Length` computed from the body (a supplied one is removed, and so is any `Transfer-Encoding`, since 2026-12-15), no body and no length for 1xx, 204 and 304, HEAD keeps the length and drops the bytes. Pinned by `tests/contracts.cpp` lines 67–78 |
+| `buildResponse`, `buildErrorResponse` | done | the switch and catch from step 2. StaticFile, Directory and Redirect (steps 3, 5, 6), `buildErrorResponse` with the server's pages, `internal`, `Allow` and `Connection: close` (step 7), DeleteResource and Upload (step 8). The CGI case answers 500 through `buildErrorResponse`: A calls `buildCgiResponse` for CGI (step 9), so a CGI route here is A's mistake (decided 2026-12-15, `handleCGI` removed) |
 | `Date`, `Server` headers | done | added by `toBytes` (step 4) |
 | uploads, DELETE, CGI output | done | steps 8–9, §6. The live `curl -i` checks wait for A's server |
 
@@ -169,6 +169,13 @@ Flagged, not fixed:
   `Content-Length`, a supplied one going out unchanged, and 304 without a
   reason phrase. The Field Guide's newer inventory has the first two fixed
   and pinned by the contract tests; step 4 added the 304 phrase.
+- **One value per header name: not handled, on purpose.** `HeaderMap` is a
+  `std::map`, so `setHeader` replaces a header already there. A CGI script
+  that prints two `Set-Cookie` lines sends only the last one (checked
+  2026-12-15). That matters only for the cookie and session bonus, and on
+  2026-12-15 Ravi decided the team does no bonuses for now. Fixing it means
+  changing the shared `HeaderMap` (a multimap, or several values per name),
+  so it is a team decision if the bonus ever comes back.
 
 ## 5. Subject rules that shape B
 
@@ -199,12 +206,14 @@ From the Field Guide. One thin slice at a time. **A step is done when its
 check passes**, not when its reading is ticked. Each step's reading and
 drills are in the Field Guide and in the Lab's Build path tab.
 
-**Where each step's code sits** (since 2026-12-10): `ResponseBuilder.cpp`
-is grouped by step, each group under a `/* ---- STEP N: name */` divider,
-in the order 3, 5, 6, 7, 8, 9, then `buildResponse` (step 2) last. A static
+**Where each step's code sits:** `ResponseBuilder.cpp` keeps the code in
+step order, 3, 5, 6, 7, 8, 9, then `buildResponse` (step 2) last. A static
 function has to sit above the function that calls it, and the switch calls
-every handler. New code goes into its own step's group. The test runner
-(`tests/ResponseBuilder/main.cpp`) lists the sections in step order, 1 to 9.
+every handler. From 2026-12-10 each group had a `/* ---- STEP N: name */`
+divider; Ravi removed the dividers and the step 8 and 9 skeleton comments on
+2026-12-15, once every step passed. The test runner
+(`tests/ResponseBuilder/main.cpp`) lists the sections in step order, 1 to 9,
+and each section file's header comment still has its step's rules.
 
 - [ ] **0. Before you code** (about 35 min). The contracts
   (`RouteResult.hpp`, `ResponseBuilder.hpp`, `HttpResponse.hpp/.cpp` and the
@@ -398,8 +407,8 @@ every handler. New code goes into its own step's group. The test runner
   read-only `upload_store`); and five "no fd left open". The CRLF trap,
   binary bytes, `--XyZ` inside a line and curl's own captured body are
   checked byte for byte with the new `content <path>` fact.
-  **Done 2026-12-15:** 63/63, 336/336 over all nine sections (not yet
-  committed when written). DELETE was written at school (`ba19135`); the
+  **Done 2026-12-15:** 63/63, 336/336 over all nine sections, pushed
+  (`c9c2a14`, `2a717ee`). DELETE was written at school (`ba19135`); the
   upload helpers came one or two per session (`boundaryOf` and `filenameOf`
   in `4b196ca`, then `findFilePart`, then `safeName`, `joinPath`,
   `writeAll`, `saveFile` and the 201), each round with the pass count named
@@ -426,9 +435,15 @@ every handler. New code goes into its own step's group. The test runner
   The helpers are named `cgi...`, so none can clash with a step 8 helper.
   While step 8 was still at school, `buildCgiResponse` went at the end of
   `ResponseBuilder.cpp`, after `buildErrorResponse`, so the merge stayed
-  clean. Since 2026-12-10 it sits in the STEP 9 group (see the start of
-  §6), together with the `handleCGI` stub, which stays as it is for now
-  (§10, item 3).
+  clean. Since 2026-12-10 it sits with step 9's helpers, above
+  `buildResponse` (see the start of §6). **Decided 2026-12-15:** the
+  `handleCGI` stub is gone. `buildResponse`'s `case RouteAction::CGI:`
+  answers `buildErrorResponse(500, route)` directly: CGI output reaches B
+  only through `buildCgiResponse`, so a CGI route in `buildResponse` is A's
+  mistake, not the client's, and it gets the server's own 500 page if one is
+  configured. The case stays because the switch has no `default:` and
+  `-Wswitch` with `-Werror` would refuse a missing one. Section 2's "CGI
+  gets an answer" still passes (it pins no status); 336/336.
   **Tests:** section 9 `cgi` (`make cgi`), written by Claude on
   2026-12-05: 43 tests, all 43 failing against the stub for the right
   reason (it answers the built-in 500). The test Makefile now also builds
@@ -577,6 +592,8 @@ make test ARGS="-f t3 -x"              # ./tester options; ./tester --help lists
 - **Each test runs in its own forked process**, with a 2 s time limit and
   AddressSanitizer + UBSan (`SAN=0` turns them off), as in the config
   suite. A builder that reads a FIFO times out instead of hanging the run.
+- **Added 2026-12-15** (the review fixes, §10): 11 tests, 347 in all.
+  Section 3 now has 38, 4 has 29, 5 has 28, 7 has 46 and 9 has 44.
 - `t.known("why")` works as in the config suite.
 
 ## 9. ResponseBuilder Pipeline page: keep it in sync
@@ -735,29 +752,70 @@ make test ARGS="-f t3 -x"              # ./tester options; ./tester --help lists
 
 ## 10. Next up (2026-12-15)
 
-Done: all nine steps of the build path pass (§6), 336/336. Steps 1–7 and 9
-are pushed (`43a5979` is step 7, `081def9` step 9); step 8's DELETE is in
-`ba19135`, `boundaryOf` and `filenameOf` in `4b196ca`, and the rest of the
-upload (`findFilePart` to the 201) was not committed yet when this was
-written. The pipeline page shows every step (§9, version 6, 2026-12-15).
+Done: all nine steps of the build path pass (§6), 336/336, and all of it
+is pushed (step 7 `43a5979`, step 9 `081def9`, step 8 `ba19135` to
+`2a717ee`). On 2026-12-15 the CGI case of the switch got its answer (§6,
+step 9) and the step dividers and skeleton comments came out of
+`ResponseBuilder.cpp` (§6, start); the root build and the suite are green.
+Nothing in `main.cpp` or `src/network/` calls B yet, so the response side
+waits on integration.
 
-1. Commit and push step 8. Before that, if wanted, tidy the skeleton's
-   leftovers in `ResponseBuilder.cpp`: the STEP 8 comment still says each
-   helper is inside `#if 0`, the two dividers still say "skeleton", and
-   `joinPath` keeps its "// 1." line. Comments only; the page finds its
-   lines by snippet, so it keeps working.
+Done the same day: the fixes from Claude's review of 2026-12-15. A
+throwaway probe found the first three bugs (the crash among them). 347/347
+(11 new tests, below), root build, `check-headers` and the contract tests
+pass.
+- `toBytes` drops any `Transfer-Encoding`, as it drops `Content-Length`. A
+  CGI script's `Transfer-Encoding: chunked` went out next to a
+  `Content-Length`, with a body that isn't chunked.
+- `handleDirectory` checks `route.loc` and answers 500 without one (the
+  router's mistake, not the client's, as for the CGI case). It crashed
+  the server (SIGSEGV) before.
+- `mimeType`: the extension lowercased (`LOGO.PNG` is `image/png`), `js`
+  (`text/javascript`), `htm` and `ico` (`image/x-icon`) added, and a path
+  with no `/` keeps its extension.
+- `Connection: close` also on 414, 431 and 505: with 400 and 413 they are
+  every code the parser gives (`ParseResult.hpp`), and after any of them the
+  rest of the buffer can't be read as a request. Ravi wanted B to set it, in
+  `buildErrorResponse`, rather than leave it to Ivan; to tell Ivan (the
+  decisions and the team list below say so).
+- `std::move` of the body into `make` in `handleStaticFile`,
+  `handleDirectory` and `errorPageOrBuiltIn`; `<exception>` instead of
+  `<stdexcept>`; `HttpResponse.hpp` includes only what it uses.
+
+Who wrote what (42 policy, §1): Ravi wrote `<exception>`, the move of
+`lowercase` above `mimeType` and its assignment, the three MIME entries, the
+`route.loc` check and the `HttpResponse.hpp` cleanup. After a break he asked
+Claude to "check and finish it", so Claude wrote the rest: the
+`Transfer-Encoding` line (Ravi's version called `HttpResponse::hasHeader`
+without an object and didn't build), the no-slash condition, the three
+`std::move`s, the 414/431/505 condition, the comments above `toBytes`,
+`buildErrorResponse` and `buildResponse` and in `ResponseBuilder.hpp`, and
+the 11 tests: section 3 five (`js`, `htm`, `ico`, `LOGO.PNG`, a path with no
+`/`), 4 one, 5 one, 7 three (414, 431, 505) and 9 one. Run against
+`2a717ee`, all 11 failed for the right reason (the Directory one crashed).
+
+1. Commit and push the 2026-12-15 change (the CGI case, the comments, the
+   review fixes and their 11 tests, this file). Then open the PR from `response` into `main` with `Closes #9`
+   (§2); it doesn't have to wait for the items below.
 2. Tell Ivan the CGI entry point (D1): `buildCgiResponse(cgi, route)`,
-   called once the script stops. Then settle what a CGI route that does
-   reach `buildResponse` should get: the `handleCGI` stub is the only part
-   still dashed on the page.
-3. Step 0, still open: the "Needs agreement" list for Ivan and Paola. The
+   called once the script stops. A CGI route must never go to
+   `buildResponse`: it answers 500 there. Tell him too that B sets
+   `Connection: close` on 400, 408, 413, 414, 431 and 505, so A only has to
+   close the socket after sending a response that has it.
+3. The pipeline page (§9) still shows version 6: `handleCGI` as a dashed
+   block, and the embedded `ResponseBuilder.cpp` with the dividers. Its
+   `handleCGI` anchors won't be found in the new file, and any anchor that
+   used a divider's text needs a new snippet. Update it to version 7 when
+   wanted.
+4. Step 0, still open: the "Needs agreement" list for Ivan and Paola. The
    slash redirect (Paola) touches steps 5 and 6: if the router sends it as
    a Redirect, `handleRedirect` already serves it (a test pins that), and
    `handleDirectory`'s own 301 becomes unreachable. For uploads, D7's
    `Location: loc->path + name` is right only while `upload_store` is the
    location's root (scene u11 on the page shows the case where it isn't);
    what `filesystemPath` means for an Upload is still Paola's question.
-4. The live checks of every step (`curl -i`, §6) once A's server runs.
+5. The live checks of every step (`curl -i`, §6) once A's server runs, then
+   step 10.
 
 Later: a pipeline page for the whole server, following one request from
 `recv()` through the parser, the router, `buildResponse` and `toBytes` to
@@ -771,22 +829,26 @@ Later: a pipeline page for the whole server, following one request from
 Edit this list directly; it is the only copy. (Until 2026-11-17 it was meant
 to be pasted from the Lab's Decision log tab, which was never kept up.)
 
-- Error pages: the URI matched by B's own longest-prefix helper for now; the page's location used for its root only; any failure gives the built-in page with the same code; internal checked by B at the top of buildResponse (404, before C's own error); Allow on 405 from loc->allowedMethods in enum order, none without a location; Connection: close on 400, 408 and 413 (2026-11-25)
+- Error pages: the URI matched by B's own longest-prefix helper for now; the page's location used for its root only; any failure gives the built-in page with the same code; internal checked by B at the top of buildResponse (404, before C's own error); Allow on 405 from loc->allowedMethods in enum order, none without a location; Connection: close on 400, 408 and 413 (2026-11-25), widened to 414, 431 and 505 too, every code the parser stops on (2026-12-15)
 - Redirect codes in return: 301, 302, 303, 307 and 308 only, the rest of 3xx refused at startup; the handler takes the code and the target from the route, and the target goes out as configured (2026-11-17)
 - Reason phrases to add: 303 See Other, 304 Not Modified, 307 Temporary Redirect, 308 Permanent Redirect; 413 becomes Content Too Large (2026-11-13)
 - Where Date and Server get added: in toBytes, the date formatted by a helper; Server: webserv; both replace one the response already has (2026-11-13)
 - Default MIME type: application/octet-stream (2026-11-09)
+- MIME table: the extension lowercased before the lookup, as nginx does; js text/javascript, htm text/html, ico image/x-icon added (2026-12-15)
+- toBytes drops any Transfer-Encoding: it never chunks (2026-12-15)
+- A Directory route without a location: 500, the router's mistake (2026-12-15)
 - Autoindex layout: relative links, folders first then files, each in byte order, uppercase %XX; the markup around them is open (2026-11-13)
 - Uploads and DELETE: DELETE removes regular files only (std::remove after S_ISREG; 403 for folders and FIFOs, never recursive), 403 when the parent folder isn't writable, 204 on success; uploads take the first multipart/form-data part with a filename, its last path part, into loc->uploadStore (empty: 403); a taken name gives 409, never overwritten; not form-data gives 415, broken multipart 400; 201 with Location loc->path + percentEncode(name) and a short HTML page (2026-12-03)
 - Size limit for files read into memory: over it, 500; the limit itself is set in the code (2026-11-09)
 - Local CGI redirect: a Location that is a path, with no Status, gives 302 like an absolute one; no internal re-route (2026-12-05)
 - CGI output: buildCgiResponse(cgi, route), called by A, never throws; TimedOut 504, Failed 502, Running 500; a script's own Status goes out with its own body, not the server's error page; anything malformed gives 502 (2026-12-05)
+- A CGI route in buildResponse: 500 through buildErrorResponse, answered in the switch's case (no handler, no throw), because only buildCgiResponse handles CGI; handleCGI removed (2026-12-15)
 
 ## Agreed with the team
 
-- [ ] Who calls toBytes, and who sets Connection: close (Ivan). From step 7, B sets it on 400, 408 and 413; A has to read it and close the socket after sending, and A calls buildErrorResponse itself for a 408
+- [ ] Who calls toBytes, and who sets Connection: close (Ivan). From step 7, B sets it on 400, 408 and 413, and from 2026-12-15 on 414, 431 and 505 too (every code the parser stops on, so A needn't track them); A has to read it and close the socket after sending, and A calls buildErrorResponse itself for a 408
 - [ ] internal locations: B answers 404 at the top of buildResponse; the router may check too, harmlessly (Paola)
-- [ ] How CGI output reaches you (Ivan). B's side chose `HttpResponse buildCgiResponse(const CgiProcess &cgi, const RouteResult &route)`, declared in ResponseBuilder.hpp (2026-12-05): A calls it once the script has stopped; it reads only state() and output(), closes nothing, and never throws
+- [ ] How CGI output reaches you (Ivan). B's side chose `HttpResponse buildCgiResponse(const CgiProcess &cgi, const RouteResult &route)`, declared in ResponseBuilder.hpp (2026-12-05): A calls it once the script has stopped; it reads only state() and output(), closes nothing, and never throws. A must not pass a CGI route to buildResponse: it answers 500 there (2026-12-15)
 - [ ] Who passes headRequest (request.method == "HEAD") (Ivan)
 - [ ] The port’s default server in the RouteResult for errors before routing, so custom pages work for 400, 413, 414, 431 and 505 (Ivan)
 - [ ] Location matching for error pages: a shared matchLocation(server, uri), or a GET through routeRequest (Paola)

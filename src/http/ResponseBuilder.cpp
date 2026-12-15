@@ -1,7 +1,7 @@
 #include "http/ResponseBuilder.hpp"
 #include "config/LocationConfig.hpp"
 #include "config/ServerConfig.hpp"
-#include <stdexcept>
+#include <exception>
 #include <iostream>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -13,14 +13,9 @@
 #include <cctype>
 #include <cstdio>
 #include <cerrno>
+#include <utility>
 
 static const off_t LIMIT = (64*1024*1024);
-
-/* the steps of the build path (docs/http-response-context.md §6), in order.
-a static function has to sit above the function that calls it, so
-buildResponse, the switch that calls every handler, comes last. */
-
-/* ---------------------------------------------- STEP 3: static files */
 
 static bool readFile(const std::string &path, std::string &body)
 {
@@ -40,6 +35,15 @@ static bool readFile(const std::string &path, std::string &body)
 	return true;
 }
 
+/* "Multipart/Form-Data" -> "multipart/form-data" */
+static std::string lowercase(const std::string &text)
+{
+	std::string copy = text;
+	for (size_t i = 0; i < copy.size(); i++)
+		copy[i] = std::tolower(static_cast<unsigned char>(copy[i]));
+	return copy;
+}
+
 /* "./www/html/f.png" -> "image/png" */
 static std::string mimeType(const std::string &path)
 {
@@ -54,12 +58,16 @@ static std::string mimeType(const std::string &path)
 		{"svg", "image/svg+xml"},
 		{"pdf", "application/pdf"},
 		{"json", "application/json"},
+		{"js", "text/javascript"},
+		{"htm", "text/html"},
+		{"ico", "image/x-icon"},
 	};
 	size_t slash = path.rfind('/');
 	size_t dot = path.rfind('.');
-	if (dot == std::string::npos || dot < slash)
+	if (dot == std::string::npos || (slash != std::string::npos && dot < slash))
 		return "application/octet-stream";
 	std::string ext = path.substr(dot + 1);
+	ext = lowercase(ext);
 	auto it = lookupTable.find(ext);
 	if (it != lookupTable.end())
 		return (it->second);
@@ -82,12 +90,10 @@ static HttpResponse handleStaticFile(const HttpRequest &req, const RouteResult &
 	std::string body;
 	if(!readFile(route.filesystemPath, body))
 		return buildErrorResponse(500, route);
-	HttpResponse response = HttpResponse::make(200, body);
+	HttpResponse response = HttpResponse::make(200, std::move(body));
 	response.setHeader("Content-Type", mimeType(route.filesystemPath));
 	return response;
 }
-
-/* ---------------------------------------------- STEP 5: directories */
 
 /* "<b>&" -> "&lt;b&gt;&amp;": a name as text on the page */
 static std::string htmlEscape(const std::string &text)
@@ -178,6 +184,8 @@ static HttpResponse handleDirectory(const HttpRequest &req, const RouteResult &r
 	std::string dir = route.filesystemPath;
 	if (dir.back() != '/')
 		dir += '/';
+	if (!route.loc)
+		return buildErrorResponse(500, route);
 	std::string indexPath = dir + route.loc->index;
 	if (stat(indexPath.c_str(), &info) == 0)
 	{
@@ -192,12 +200,10 @@ static HttpResponse handleDirectory(const HttpRequest &req, const RouteResult &r
 	std::string page;
 	if (!listDirectory(dir, page))
 		return buildErrorResponse(500, route);
-	HttpResponse r = HttpResponse::make(200, page);
+	HttpResponse r = HttpResponse::make(200, std::move(page));
 	r.setHeader("Content-Type", "text/html");
 	return r;
 }
-
-/* ---------------------------------------------- STEP 6: redirects */
 
 static HttpResponse handleRedirect(const HttpRequest &req, const RouteResult &route)
 {
@@ -209,8 +215,6 @@ static HttpResponse handleRedirect(const HttpRequest &req, const RouteResult &ro
 	r.setHeader("Content-Type", "text/html");
 	return r;
 }
-
-/* ---------------------------------------------- STEP 7: error pages */
 
 /* "/errors/404.html" -> location /errors/; nullptr when no location claims the URI */
 static const LocationConfig *matchLocation(const ServerConfig &server, const std::string &uri)
@@ -294,24 +298,25 @@ static HttpResponse errorPageOrBuiltIn(int code, const RouteResult &route)
 	std::string page;
 	if(!loadPage(filePath, page))
 		return HttpResponse::makeError(code);
-	HttpResponse response = HttpResponse::make(code, page);
+	HttpResponse response = HttpResponse::make(code, std::move(page));
 	response.setHeader("Content-Type", mimeType(filePath));
 	return response;
 }
 
 /* the error answer: the server's page (or the built-in one), then the headers
-every error needs. */
+every error needs. Connection: close on 408 and on every code the parser stops
+on (400, 413, 414, 431, 505): after those, the rest of the connection can't be
+read as a next request. */
 HttpResponse buildErrorResponse(int statusCode, const RouteResult &route)
 {
 	HttpResponse response = errorPageOrBuiltIn(statusCode, route);
 	if (statusCode == 405 && route.loc)
 		response.setHeader("Allow", allowList(*route.loc));
-	if (statusCode == 400 || statusCode == 408 || statusCode == 413)
+	if (statusCode == 400 || statusCode == 408 || statusCode == 413
+		|| statusCode == 414 || statusCode == 431 || statusCode == 505)
 		response.setHeader("Connection", "close");
 	return response;
 }
-
-/* ---------------------------------------------- STEP 8: DELETE and uploads */
 
 static HttpResponse handleDeleteResource(const HttpRequest &req, const RouteResult &route)
 {
@@ -330,40 +335,6 @@ static HttpResponse handleDeleteResource(const HttpRequest &req, const RouteResu
 		return (buildErrorResponse(500, route));
 	}
 	return (HttpResponse::make(204));
-}
-
-/* ---------------------------------------------- STEP 8 skeleton
-the helpers of handleUpload, in the order they must appear (a static
-function has to sit above the function that calls it).
-
-each one is wrapped in #if 0 ... #endif, as in step 7: the build stays
-green while the body is only comments. delete the two lines when you write
-that function. the rules and D1-D7: tests/ResponseBuilder/sections/08_upload.hpp.
-
-useful link for the exam https://rank05.42exam.net/?track=legacy
-
-the body is binary: use std::string's find, substr, compare and size only.
-never c_str(), strlen or strcpy on it: they stop at the first NUL byte.
-
-	handleUpload
-	  boundaryOf        415 / 400
-	    lowercase
-	  findFilePart      400
-	    filenameOf
-	  safeName          400
-	  joinPath
-	  saveFile          409 / 500
-	    writeAll
-	  percentEncode, make, buildErrorResponse   (you have these)
-*/
-
-/* "Multipart/Form-Data" -> "multipart/form-data" */
-static std::string lowercase(const std::string &text)
-{
-	std::string copy = text;
-	for (size_t i = 0; i < copy.size(); i++)
-		copy[i] = std::tolower(static_cast<unsigned char>(copy[i]));
-	return copy;
 }
 
 /* "multipart/form-data; boundary=XyZ" -> 0, and boundary is "XyZ". 415 or 400 when it can't be used */
@@ -510,8 +481,6 @@ static int saveFile(const std::string &path, const std::string &bytes)
 	return 201;
 }
 
-/* ---------------------------------------------- STEP 8 skeleton, handleUpload
-every "-> code" below is return buildErrorResponse(code, route). */
 static HttpResponse handleUpload(const HttpRequest &req, const RouteResult &route)
 {
 	if (!route.loc || !route.loc->acceptsUploads())
@@ -535,34 +504,6 @@ static HttpResponse handleUpload(const HttpRequest &req, const RouteResult &rout
 	r.setHeader("Location", joinPath(route.loc->path, percentEncode(name)));
 	r.setHeader("Content-Type", "text/html");
 	return r;
-}
-
-/* ---------------------------------------------- STEP 9: CGI output
-tests: tests/ResponseBuilder/sections/09_cgi.hpp (`make cgi`),
-its header comment has every rule.
-
-A runs the script, collects what it prints, and calls buildCgiResponse once
-it has stopped. buildResponse never gets the output, so the handleCGI stub
-below stays as it is for now.
-
-the helpers sit above the function that calls them. their names all start
-with cgi, so none can clash with a helper of step 8.
-
-	buildCgiResponse
-	  buildErrorResponse      504, 502, 500
-	  cgiHeaderEnd            where the header section ends
-	  cgiSetHeaders           one setHeader per header line
-	  cgiStatusCode           "404 Not Found" -> 404
-
-no lowercase helper: response.headers is a HeaderMap, so
-response.hasHeader("Status") finds "STATUS" and "status" too.
-*/
-
-static HttpResponse handleCGI(const HttpRequest &req, const RouteResult &route)
-{
-	(void)req;
-	(void)route;
-	throw std::runtime_error("not implemented yet");
 }
 
 /* where the header section ends: the earlier of "\r\n\r\n" and "\n\n", or
@@ -675,12 +616,11 @@ HttpResponse buildCgiResponse(const CgiProcess &cgi, const RouteResult &route)
 	return response;
 }
 
-/* ---------------------------------------------- STEP 2: the switch */
-
-/*a switch on route.action with a stub per case, no default, so if Paola adds an
-unknown RouteAction it will error, and one try/catch of std::exception answering
-makeError(500).
-*/
+/* the CGI case: CGI never comes through here. A runs the script and hands its
+output to buildCgiResponse, so a CGI route that reaches this switch is a
+mistake on A's side, not the client's: 500, with the server's own 500 page if
+one is configured. the case can't just go: the switch has no default, so
+-Wswitch (an error with -Werror) refuses a RouteAction without a case. */
 HttpResponse buildResponse(const HttpRequest &req, const RouteResult &route)
 {
 	try
@@ -690,7 +630,7 @@ HttpResponse buildResponse(const HttpRequest &req, const RouteResult &route)
 		switch (route.action)
 		{
 			case RouteAction::CGI:
-				return (handleCGI(req, route));
+				return (buildErrorResponse(500, route));
 			case RouteAction::DeleteResource:
 				return (handleDeleteResource(req, route));
 			case RouteAction::Directory:

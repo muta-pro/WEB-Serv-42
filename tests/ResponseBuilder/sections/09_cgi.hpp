@@ -270,6 +270,10 @@ inline void	testCgi(Tester &t)
 	cgiResponds(t, "the script's Content-Length never goes out: the body's own does", CgiState::Complete,
 		"Content-Length: 999\r\nContent-Type: text/plain\r\n\r\nhi",
 		{"status = 200", "body = hi", "wire header Content-Length = 2"});
+	/* added 2026-12-15: toBytes never chunks, so the script's Transfer-Encoding is dropped too */
+	cgiResponds(t, "the script's Transfer-Encoding never goes out: the body isn't chunked", CgiState::Complete,
+		"Transfer-Encoding: chunked\r\nContent-Type: text/plain\r\n\r\nhi",
+		{"status = 200", "body = hi", "wire header Transfer-Encoding = (none)", "wire header Content-Length = 2"});
 
 	/* ------------------------------------------------ nothing escapes */
 

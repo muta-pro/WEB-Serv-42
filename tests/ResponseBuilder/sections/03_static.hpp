@@ -151,7 +151,9 @@ inline void	testStatic(Tester &t)
 		{"html", "text/html"}, {"css", "text/css"}, {"txt", "text/plain"},
 		{"png", "image/png"}, {"jpg", "image/jpeg"}, {"jpeg", "image/jpeg"},
 		{"gif", "image/gif"}, {"svg", "image/svg+xml"},
-		{"pdf", "application/pdf"}, {"json", "application/json"}};
+		{"pdf", "application/pdf"}, {"json", "application/json"},
+		/* added 2026-12-15 */
+		{"js", "text/javascript"}, {"htm", "text/html"}, {"ico", "image/x-icon"}};
 
 	for (const std::pair<std::string, std::string> &type : types)
 		responds(t, "Content-Type of a ." + type.first + " file: " + type.second,
@@ -181,6 +183,20 @@ inline void	testStatic(Tester &t)
 		Scene("GET /v1.2/readme").route(RouteAction::StaticFile, "/")
 			.file("www/html/v1.2/readme", "x"),
 		{"status = 200", "header Content-Type = application/octet-stream"});
+	/* added 2026-12-15: nginx lowercases the extension before it looks it up */
+	responds(t, "the extension's case doesn't matter: LOGO.PNG is image/png",
+		Scene("GET /LOGO.PNG").route(RouteAction::StaticFile, "/")
+			.file("www/html/LOGO.PNG", "x"),
+		{"status = 200", "header Content-Type = image/png"});
+	/*
+	added 2026-12-15: with no '/' in the path there is no folder part, so a
+	dot belongs to the file name. resolvePath always puts a '/' in today, so
+	the route names a path by hand, relative to the sandbox.
+	*/
+	responds(t, "a path with no '/' still has its extension",
+		Scene("GET /page.html").route(RouteAction::StaticFile, "/")
+			.filesystemPath("page.html").file("page.html", "x"),
+		{"status = 200", "header Content-Type = text/html"});
 
 	/* ------------------------------------------------ too big to read */
 
