@@ -13,6 +13,9 @@ SRCS_FILES = main.cpp \
 				config/ServerConfig.cpp \
 				http/HttpRequest.cpp \
 				http/HttpRequestParser.cpp \
+				http/HttpRequestParserHead.cpp \
+				http/HttpRequestParserBody.cpp \
+				http/HttpSyntax.cpp \
 				http/HttpResponse.cpp \
 				http/ResponseBuilder.cpp \
 				network/ServerManager.cpp \
